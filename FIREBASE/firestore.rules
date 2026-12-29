@@ -1,0 +1,1184 @@
+rules_version = '2';
+
+// =============================================================================
+// PulseML Music (com.innovationhacks.pulseml) &
+// PulseML Admin Command (com.innovationhacks.pulseml.admin)
+// Cloud Firestore Security Rules — Firebase FREE Spark Plan (No Cloud Functions)
+// =============================================================================
+//
+// PROTOTYPE NOTICE:
+//   These rules are a hardened prototype authored for Spark Plan operation.
+//   Review, test in the Firebase Emulator Suite, and verify every query path
+//   before broadly releasing the apps.
+//
+// SPARK PLAN ARCHITECTURE & TRADEOFF NOTES:
+//   1. No Cloud Functions are used. Do NOT let arbitrary mobile clients
+//      increment global aggregate docs (`analytics_daily`, `analytics_summary`)
+//      directly: without server-side aggregation or a `getAfter()` uniqueness
+//      lock, any authenticated client could loop `+1` writes to poison metrics
+//      and cause single-document write contention (>1 write/sec hotspot).
+//   2. Instead, PulseML mobile clients write:
+//        - Append-only `install_events/{eventId}` (recommend deterministic IDs
+//          such as `install_{installId}`, `update_{installId}_{version}`, and
+//          `active_{YYYY-MM-DD}_{installId}` so Firestore rejects duplicates
+//          atomically on `create` at zero Cloud Function cost).
+//        - Upserted heartbeat docs `devices/{installId}` for live "Active
+//          Listeners Right Now" and per-version breakdowns.
+//      The private Admin Command app aggregates those docs and writes cached
+//      rollups into `analytics_daily/{dateId}` and `analytics_summary/{docId}`.
+//   3. Enable Firebase Anonymous Auth in the Firebase Console so listeners who
+//      have not signed in with PulseML ID still have `request.auth != null` and
+//      a scoped `request.auth.uid` for `devices`, `install_events`, and `parties`.
+//   4. STRICT 2-SUPERADMIN LOCK: Administrative authority (`isOwnerSuperAdmin()`,
+//      `isAdmin()`, `isSuperAdmin()`) is locked exclusively to the two exact
+//      Firebase Auth UIDs below. Firestore `users/{uid}.role` documents and
+//      custom claims are NEVER trusted for admin authorization — even if a
+//      third user's Firestore doc were manually labeled `admin` or `superadmin`,
+//      they receive HTTP 403 on all admin collections:
+//        - DOYb4r6E9bVwa4Ve4S1g0I0sTB62 (lokesh152005@gmail.com)
+//        - 5yhp1U1ODVPQBEpyNDUGDjt0jmT2 (Loganathan)
+//      During initial bootstrap, either owner UID may create or update their
+//      own `users/{uid}` profile doc with `role: 'superadmin'`.
+//   5. `app_config/api_pool` holds the 5-slot backup API / failover pool.
+//      Because authenticated listeners (including Anonymous Auth if enabled)
+//      may read `api_pool`, store only client-safe/rotatable proxy endpoints
+//      and keys — never place Firebase Admin, service-account, or private
+//      Cloudinary API secrets in Firestore.
+//   6. `api_health/{slotId}` lets authenticated clients submit bounded failure
+//      alerts (`slot_0`..`slot_4`) readable/deletable only by the 2 owners.
+//      Because Spark Plan has no server-side verification, treat alerts as
+//      signals to inspect rather than blind auto-failover triggers.
+//   7. For `audit_logs/{logId}`, clients MUST supply server timestamp
+//      (`FieldValue.serverTimestamp()` or REST `REQUEST_TIME` transform) for
+//      `createdAt`.
+//
+// =============================================================================
+// Assumed Data Model
+// =============================================================================
+//
+// Collection: users/{uid}
+//   Document ID: Firebase Auth UID (1-128 chars, [A-Za-z0-9_-])
+//   Access: Owner read/create/self-update; 2-UID Owner Superadmins read/create/
+//           role-status-notes update/delete. Contains PII (email) — NEVER
+//           publicly readable. Note: `users/{uid}.role` is informational only;
+//           actual admin access checks ONLY the 2 hardcoded owner Auth UIDs.
+//   Fields:
+//     - uid: string (required, immutable, must equal doc ID and auth UID)
+//     - name: string (required, 1..80 chars)
+//     - email: string (required, immutable, valid email, <= 160 chars)
+//     - role: string (required, enum ['user','admin','superadmin']; 'user' on
+//             non-owner create; 'superadmin' allowed for the 2 owner UIDs)
+//     - createdAt: timestamp (required, immutable, recent on create)
+//     - disabled: bool (optional; absent or false on create; admin-only update)
+//     - photoUrl: string (optional, empty or https:// URL <= 512 chars)
+//     - appVersion: string (optional, <= 32 chars)
+//     - lastActiveAt: timestamp (optional, recent when created/modified)
+//     - platform: string (optional, allowed platform enum)
+//     - playsCount: int (optional, 0..10,000,000)
+//     - deviceModel: string (optional, <= 100 chars)
+//     - notes: string (optional, <= 1000 chars; admin-only write)
+//     - verified: bool (optional; immutable on update; requires token email_verified if true on create)
+//     - authMethod: string (optional, immutable, enum ['email','google','anonymous','firebase','otp'])
+//     - updatedAt: timestamp (optional; admin-only update, must equal request.time)
+//
+// Collection: app_config/{docId}
+//   Document ID: strictly one of ['update', 'festival', 'remote', 'announcement', 'api_pool']
+//   Access: Public `get` by exact known docId for ['update', 'festival', 'remote',
+//           'announcement'] (pre-login update/festival check); authenticated-only
+//           `get` for 'api_pool' (reduces unauthenticated scraping);
+//           Owner Superadmins `list` and `create`/`update`/`delete`.
+//   Common optional metadata fields (all 5 docs, total keys <= 30):
+//     - enabled: bool, schemaVersion: int (1..100), updatedAt: timestamp (recent),
+//       updatedBy: string (== request.auth.uid), updatedByEmail: string (valid email <= 160)
+//   Doc 'update': latestVersion, version, minVersion, minSupportedVersion (<= 32),
+//     latestVersionCode, minVersionCode (int 0..1,000,000), apkUrl, downloadUrl,
+//     releaseUrl (https URL <= 512), apkSha256 (empty or 64 hex), apkSize (int 0..2GB),
+//     title (<= 120), releaseNotes, notes, changelog (<= 4000), forceUpdate, mandatory (bool),
+//     channel ('stable'|'beta'|'alpha'), publishedAt (timestamp).
+//   Doc 'festival': active (bool), name, festivalName (<= 80), festivalId, themeKey,
+//     iconVariant (<= 64), doodleUrl, logoUrl, lottieUrl (https URL <= 512),
+//     accentColor, secondaryColor (#RRGGBB or #RRGGBBAA), bannerText, greeting (<= 240),
+//     showSplashOverlay, showDoodle, particlesEnabled (bool), startAt, endAt (timestamp).
+//   Doc 'remote': maintenanceMode, killSwitch, listenTogetherEnabled, downloadsEnabled,
+//     lyricsEnabled, aiSuggestionsEnabled, adsEnabled, telemetryEnabled (bool),
+//     maintenanceMessage (<= 500), partyMaxMembers (2..50), minApiLevel (1..100),
+//     heartbeatIntervalSec (10..3600), updateCheckIntervalSec (60..86400),
+//     apiBaseUrl, partyServerUrl, supportUrl, privacyUrl (https URL <= 512),
+//     flags (map, size <= 20 — store only small primitive flag values).
+//   Doc 'announcement': active (bool), id (<= 64), title (<= 120), message, body (<= 1000),
+//     ctaLabel, ctaText (<= 40), ctaUrl, imageUrl (https URL <= 512),
+//     severity ('info'|'warning'|'critical'|'promo'|'celebration'),
+//     type ('banner'|'dialog'|'toast'|'sheet'), dismissible (bool),
+//     targetVersions (list <= 20 of strings <= 32), minVersionCode, maxVersionCode,
+//     startAt, endAt (timestamp).
+//   Doc 'api_pool': activeSlot (int 0..4), autoFailover (bool),
+//     slotLabels (map <= 5, keys '0'..'4' or 'slot_0'..'slot_4', strings <= 80),
+//     slotTypes (map <= 5, keys '0'..'4' or 'slot_0'..'slot_4', strings <= 64),
+//     slotEndpoints (map <= 5, keys '0'..'4' or 'slot_0'..'slot_4', empty or https URL <= 512),
+//     slotKeys (map <= 5, keys '0'..'4' or 'slot_0'..'slot_4', strings <= 256),
+//     slotStatus (map <= 5, keys '0'..'4' or 'slot_0'..'slot_4', 'active'|'standby'|'failed'),
+//     lastFailoverAt (timestamp), lastError (string <= 300).
+//
+// Collection: analytics_daily/{dateId}
+//   Document ID: YYYY-MM-DD (valid month 01-12, day 01-31 format)
+//   Access: Admin read/create/update; Superadmin delete.
+//   Fields: date (== dateId), downloads, plays, activeCount, newUsers, updates
+//           (int 0..100,000,000), versionCounts (map <= 50), platformCounts (map <= 15),
+//           updatedAt (timestamp).
+//
+// Collection: analytics_summary/{docId}
+//   Document ID: e.g. 'global' ([a-zA-Z0-9_-]{1,64})
+//   Access: Admin read/create/update; Superadmin delete.
+//   Fields: totalDownloads, totalUpdates, totalPlays, totalUsers, activeNow,
+//           activeToday (int 0..1,000,000,000), latestVersion (<= 32),
+//           versionCounts (map <= 50), platformCounts (map <= 15), updatedAt (timestamp).
+//
+// Collection: install_events/{eventId}
+//   Document ID: [a-zA-Z0-9._:-]{8,128} (use deterministic IDs for dedupe!)
+//   Access: Authenticated append-only `create` (uid == auth.uid);
+//           Admin `read` and `delete` (pruning); NO `update`.
+//   Fields: eventId (== docId), uid (== auth.uid),
+//           type ('install'|'update'|'play'|'active_ping'), appVersion (1..32),
+//           platform (enum), installId (optional 8..64 [a-zA-Z0-9_-]),
+//           date (optional YYYY-MM-DD), previousVersion (optional <= 32),
+//           trackId (optional <= 64, no PII), createdAt (timestamp, recent).
+//
+// Collection: devices/{installId}
+//   Document ID: [a-zA-Z0-9_-]{8,64}
+//   Access: Admin `read`; Owner `create`/`update` (uid immutable, lastSeenAt recent);
+//           Admin or Owner `delete`.
+//   Fields: uid (required, immutable, == auth.uid), installId (optional, immutable, == docId),
+//           appVersion (required, 1..32), appVersionCode (optional, int 0..1,000,000),
+//           platform (required, enum), isPlaying (required, bool),
+//           lastSeenAt (required, timestamp, recent), deviceModel (optional <= 100),
+//           osVersion (optional <= 32), currentTrackId (optional <= 64),
+//           locale (optional <= 16), createdAt (optional, immutable, timestamp).
+//
+// Collection: parties/{code}
+//   Document ID: 6-character uppercase alphanumeric code ^[A-Z0-9]{6}$
+//   Access: Authenticated `get` by exact 6-char code (NO user `list`); Admin `list`;
+//           Authenticated `create` (hostUid == auth.uid);
+//           Host / existing member / open-party self-join `update`;
+//           Host or Admin `delete`. Contains NO PII (no email/phone).
+//   Fields: code (required, immutable, == docId), hostUid (required, immutable),
+//           hostName (optional <= 60), memberUids (required, list 1..10 unique UIDs, contains hostUid),
+//           memberNames (optional map <= 10), maxMembers (optional int 2..10),
+//           status (required, 'open'|'locked'|'ended'; 'ended' is terminal),
+//           hostOnlyControl (optional bool), isPlaying (optional bool),
+//           positionMs (optional int 0..86,400,000), currentTrackId (optional <= 64),
+//           currentTrackTitle, currentTrackArtist (optional <= 200),
+//           currentTrackArtUrl (optional https URL <= 512),
+//           queue (optional list <= 10 of trackId strings 1..64 chars — kept compact
+//                  to stay well under Firestore's 1,000-expression rule limit; use
+//                  subcollection `parties/{code}/queue/{itemId}` for unlimited rich tracks),
+//           createdAt (required, immutable, recent on create),
+//           updatedAt (required, recent on create/update), expiresAt (optional timestamp).
+//
+// Subcollection: parties/{code}/queue/{itemId}
+//   Document ID: [a-zA-Z0-9._:-]{1,64}
+//   Access: Requires parent party doc to exist (blocks orphaned writes).
+//           Authenticated `get`/`list` (members or valid party code);
+//           Host or member (when hostOnlyControl != true and status != 'ended') create/update/delete.
+//   Fields: id (required, == itemId, 1..64), title (<= 200), artist (<= 200),
+//           artUrl (empty or https:// <= 512), durationMs (int 0..86,400,000),
+//           addedBy (required, == auth.uid on create, immutable on update),
+//           addedAt (required, timestamp, recent on create, immutable on update),
+//           position (optional int 0..1000).
+//
+// Collection: audit_logs/{logId}
+//   Document ID: [a-zA-Z0-9_-]{8,128}
+//   Access: Owner Superadmin `read` and `create` (actorUid == auth.uid, createdAt == request.time);
+//           IMMUTABLE — `update` and `delete` denied for everyone.
+//   Fields: actorUid (required, == auth.uid), actorEmail (optional valid email),
+//           actorRole (optional 'admin'|'superadmin'),
+//           action (required, 2..64 [a-zA-Z0-9_.:-]), targetPath (required, 1..200 [a-zA-Z0-9/_.:-]),
+//           targetId (optional <= 128), summary (optional <= 500),
+//           beforeSummary (optional <= 1000), afterSummary (optional <= 1000),
+//           diffKeys (optional list <= 20 of strings <= 64), appVersion (optional <= 32),
+//           createdAt (required, MUST equal request.time).
+//
+// Collection: api_health/{slotId}
+//   Document ID: strictly ^slot_[0-4]$
+//   Access: Owner Superadmin `read` and `delete`; authenticated `create`/`update`
+//           for client-to-admin failure reporting (no unauthenticated writes).
+//   Fields: slotId (required, == docId, ^slot_[0-4]$),
+//           status (required, 'failed'|'degraded'|'ok'),
+//           errorCode (optional <= 64), errorMessage (optional <= 240),
+//           appVersion (optional <= 32),
+//           reportedByUid (required, == auth.uid),
+//           reportedAt (required, timestamp, recent).
+//
+// Collection: wrapped_overrides/{uid}
+//   Document ID: Firebase Auth UID ([A-Za-z0-9_.:-]{1,128})
+//   Access: Owner (`isOwner(uid)`) or Owner Superadmin `read`;
+//           Owner Superadmin ONLY `create`/`update`/`delete`.
+//   Fields: year (optional <= 8), title (optional <= 120), subtitle (optional <= 240),
+//           accentColor (optional #RRGGBB or #RRGGBBAA), bannerUrl (optional empty or https <= 512),
+//           featuredTrackIds (optional list <= 20 of strings <= 64),
+//           customMessage (optional <= 500), updatedAt (required, timestamp, recent).
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // Core Auth & Role Helpers
+    // -------------------------------------------------------------------------
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    // STRICT 2-SUPERADMIN LOCK: ONLY these two exact Firebase Auth UIDs hold
+    // administrative access. Firestore `users/{uid}.role` and custom claims are
+    // intentionally NOT trusted for privilege checks.
+    function isOwnerUid(uid) {
+      return uid in [
+        'DOYb4r6E9bVwa4Ve4S1g0I0sTB62', // lokesh152005@gmail.com
+        '5yhp1U1ODVPQBEpyNDUGDjt0jmT2'  // Loganathan
+      ];
+    }
+
+    function isOwnerSuperAdmin() {
+      return isAuthenticated() && isOwnerUid(request.auth.uid);
+    }
+
+    function isAdmin() {
+      return isOwnerSuperAdmin();
+    }
+
+    function isSuperAdmin() {
+      return isOwnerSuperAdmin();
+    }
+
+    function tokenEmailMatches(email) {
+      return !('email' in request.auth.token) ||
+             request.auth.token.email == null ||
+             email.lower() == request.auth.token.email.lower();
+    }
+
+    // -------------------------------------------------------------------------
+    // Schema, Type, Format & Temporal Helpers
+    // -------------------------------------------------------------------------
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isRecent(time) {
+      return time is timestamp &&
+             time > request.time - duration.value(5, 'm') &&
+             time <= request.time;
+    }
+
+    function isValidUidString(val) {
+      return val is string &&
+             val.size() >= 1 &&
+             val.size() <= 128 &&
+             val.matches("^[A-Za-z0-9_.:-]{1,128}$");
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 3 &&
+             email.size() <= 160 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isHttpsUrlOrEmpty(url, maxLen) {
+      return url is string &&
+             url.size() <= maxLen &&
+             (url.size() == 0 ||
+              url.matches("^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?([/?#].*)?$"));
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalHttpsUrl(data, field, maxLen) {
+      return !(field in data) || isHttpsUrlOrEmpty(data[field], maxLen);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidOptionalIntRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] is timestamp;
+    }
+
+    function isValidOptionalHexColor(data, field) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].matches("^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"));
+    }
+
+    function isValidDateId(dateStr) {
+      // Validates YYYY-MM-DD syntax and month/day bounds (cannot reject e.g. Feb 30 via regex).
+      return dateStr is string &&
+             dateStr.matches("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
+    }
+
+    function isValidPlatform(val) {
+      return val is string &&
+             val in [
+               'android', 'android_tv', 'tv', 'wearos',
+               'ios', 'web', 'desktop', 'windows', 'linux', 'macos', 'unknown'
+             ];
+    }
+
+    function isValidPartyCode(code) {
+      return code is string && code.matches("^[A-Z0-9]{6}$");
+    }
+
+    function isValidInstallId(id) {
+      return id is string && id.matches("^[a-zA-Z0-9_-]{8,64}$");
+    }
+
+    // -------------------------------------------------------------------------
+    // Deep Array Validators (prevent 1MB / type-juggling payload injection)
+    // -------------------------------------------------------------------------
+
+    function isValidMemberUidListElements(uids) {
+      let n = uids.size();
+      return n >= 1 && n <= 10 &&
+        (n < 1 || (uids[0] is string && uids[0].size() >= 1 && uids[0].size() <= 128)) &&
+        (n < 2 || (uids[1] is string && uids[1].size() >= 1 && uids[1].size() <= 128)) &&
+        (n < 3 || (uids[2] is string && uids[2].size() >= 1 && uids[2].size() <= 128)) &&
+        (n < 4 || (uids[3] is string && uids[3].size() >= 1 && uids[3].size() <= 128)) &&
+        (n < 5 || (uids[4] is string && uids[4].size() >= 1 && uids[4].size() <= 128)) &&
+        (n < 6 || (uids[5] is string && uids[5].size() >= 1 && uids[5].size() <= 128)) &&
+        (n < 7 || (uids[6] is string && uids[6].size() >= 1 && uids[6].size() <= 128)) &&
+        (n < 8 || (uids[7] is string && uids[7].size() >= 1 && uids[7].size() <= 128)) &&
+        (n < 9 || (uids[8] is string && uids[8].size() >= 1 && uids[8].size() <= 128)) &&
+        (n < 10 || (uids[9] is string && uids[9].size() >= 1 && uids[9].size() <= 128)) &&
+        uids.toSet().size() == n;
+    }
+
+    function isValidMemberUidList(uids) {
+      return uids is list && isValidMemberUidListElements(uids);
+    }
+
+    function isValidShortStringItem(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isValidShortStringListElements(items, maxLen) {
+      let n = items.size();
+      return n <= 20 &&
+        (n < 1 || (items[0] is string && items[0].size() <= maxLen)) &&
+        (n < 2 || (items[1] is string && items[1].size() <= maxLen)) &&
+        (n < 3 || (items[2] is string && items[2].size() <= maxLen)) &&
+        (n < 4 || (items[3] is string && items[3].size() <= maxLen)) &&
+        (n < 5 || (items[4] is string && items[4].size() <= maxLen)) &&
+        (n < 6 || (items[5] is string && items[5].size() <= maxLen)) &&
+        (n < 7 || (items[6] is string && items[6].size() <= maxLen)) &&
+        (n < 8 || (items[7] is string && items[7].size() <= maxLen)) &&
+        (n < 9 || (items[8] is string && items[8].size() <= maxLen)) &&
+        (n < 10 || (items[9] is string && items[9].size() <= maxLen)) &&
+        (n < 11 || (items[10] is string && items[10].size() <= maxLen)) &&
+        (n < 12 || (items[11] is string && items[11].size() <= maxLen)) &&
+        (n < 13 || (items[12] is string && items[12].size() <= maxLen)) &&
+        (n < 14 || (items[13] is string && items[13].size() <= maxLen)) &&
+        (n < 15 || (items[14] is string && items[14].size() <= maxLen)) &&
+        (n < 16 || (items[15] is string && items[15].size() <= maxLen)) &&
+        (n < 17 || (items[16] is string && items[16].size() <= maxLen)) &&
+        (n < 18 || (items[17] is string && items[17].size() <= maxLen)) &&
+        (n < 19 || (items[18] is string && items[18].size() <= maxLen)) &&
+        (n < 20 || (items[19] is string && items[19].size() <= maxLen));
+    }
+
+    function isValidShortStringList(items, maxLen) {
+      return items is list && isValidShortStringListElements(items, maxLen);
+    }
+
+    function isValidQueueIdListElements(items) {
+      let n = items.size();
+      return n <= 10 &&
+        (n < 1 || (items[0] is string && items[0].size() <= 64)) &&
+        (n < 2 || (items[1] is string && items[1].size() <= 64)) &&
+        (n < 3 || (items[2] is string && items[2].size() <= 64)) &&
+        (n < 4 || (items[3] is string && items[3].size() <= 64)) &&
+        (n < 5 || (items[4] is string && items[4].size() <= 64)) &&
+        (n < 6 || (items[5] is string && items[5].size() <= 64)) &&
+        (n < 7 || (items[6] is string && items[6].size() <= 64)) &&
+        (n < 8 || (items[7] is string && items[7].size() <= 64)) &&
+        (n < 9 || (items[8] is string && items[8].size() <= 64)) &&
+        (n < 10 || (items[9] is string && items[9].size() <= 64));
+    }
+
+    function isValidQueueTrackMap(itemId, data) {
+      return itemId.matches("^[a-zA-Z0-9._:-]{1,64}$") &&
+        data.keys().hasOnly(['id', 'title', 'artist', 'artUrl', 'durationMs', 'addedBy', 'addedAt', 'position']) &&
+        data.keys().hasAll(['id', 'addedBy', 'addedAt']) &&
+        data.id == itemId &&
+        isValidOptionalString(data, 'title', 0, 200) &&
+        isValidOptionalString(data, 'artist', 0, 200) &&
+        isValidOptionalHttpsUrl(data, 'artUrl', 512) &&
+        isValidOptionalIntRange(data, 'durationMs', 0, 86400000) &&
+        isValidUidString(data.addedBy) &&
+        data.addedAt is timestamp &&
+        isValidOptionalIntRange(data, 'position', 0, 1000);
+    }
+
+    // (parties/{code}.queue uses isValidShortStringList(queue, 64) for track IDs;
+    //  rich track maps live in parties/{code}/queue/{itemId} to stay well below
+    //  Firestore's 1,000-expression evaluation limit.)
+
+    // -------------------------------------------------------------------------
+    // 1. Domain Validator & Rules: users/{uid}
+    // -------------------------------------------------------------------------
+
+    function isValidUser(data, uid) {
+      return hasOnlyAllowedFields(data, [
+          'uid', 'name', 'email', 'role', 'disabled', 'photoUrl', 'appVersion',
+          'lastActiveAt', 'platform', 'playsCount', 'deviceModel', 'notes',
+          'verified', 'authMethod', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['uid', 'name', 'email', 'role', 'createdAt']) &&
+        isValidUidString(data.uid) &&
+        data.uid == uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isValidEmail(data.email) &&
+        data.role is string && data.role in ['user', 'admin', 'superadmin'] &&
+        data.createdAt is timestamp &&
+        isValidOptionalBool(data, 'disabled') &&
+        isValidOptionalHttpsUrl(data, 'photoUrl', 512) &&
+        isValidOptionalString(data, 'appVersion', 0, 32) &&
+        isValidOptionalTimestamp(data, 'lastActiveAt') &&
+        (!('platform' in data) || isValidPlatform(data.platform)) &&
+        isValidOptionalIntRange(data, 'playsCount', 0, 10000000) &&
+        isValidOptionalString(data, 'deviceModel', 0, 100) &&
+        isValidOptionalString(data, 'notes', 0, 1000) &&
+        isValidOptionalBool(data, 'verified') &&
+        (!('authMethod' in data) ||
+         (data.authMethod is string &&
+          data.authMethod in ['email', 'google', 'anonymous', 'firebase', 'otp'])) &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isSelfUserUpdate(uid) {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return isOwner(uid) &&
+        resource.data.get('disabled', false) != true &&
+        areImmutableFieldsUnchanged([
+          'uid', 'email', 'role', 'disabled', 'createdAt',
+          'notes', 'verified', 'authMethod', 'updatedAt'
+        ]) &&
+        affected.hasOnly([
+          'name', 'photoUrl', 'appVersion', 'lastActiveAt',
+          'platform', 'playsCount', 'deviceModel'
+        ]) &&
+        (!('lastActiveAt' in affected) || isRecent(request.resource.data.lastActiveAt));
+    }
+
+    function isAdminUserUpdate(uid) {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return isOwnerSuperAdmin() &&
+        areImmutableFieldsUnchanged([
+          'uid', 'email', 'name', 'photoUrl', 'appVersion', 'lastActiveAt',
+          'platform', 'playsCount', 'deviceModel', 'verified', 'authMethod', 'createdAt'
+        ]) &&
+        affected.hasOnly(['role', 'disabled', 'notes', 'updatedAt']) &&
+        (!('updatedAt' in affected) || request.resource.data.updatedAt == request.time) &&
+        (
+          (isOwnerUid(uid) && request.resource.data.role == 'superadmin') ||
+          (!isOwnerUid(uid) && request.resource.data.role in ['user', 'admin'])
+        ) &&
+        !(uid == request.auth.uid && request.resource.data.get('disabled', false) == true);
+    }
+
+    match /users/{uid} {
+      // Strictly protect PII (email) — owner or the 2 owner superadmins only.
+      allow read: if isOwner(uid) || isOwnerSuperAdmin();
+
+      // Self-signup forces role == 'user' for non-owners; the 2 owner UIDs may
+      // bootstrap their own doc with role == 'superadmin' or manage user docs.
+      allow create: if isAuthenticated() &&
+        isValidUidString(uid) &&
+        isValidUser(request.resource.data, uid) &&
+        (
+          (isOwner(uid) &&
+           request.resource.data.get('disabled', false) == false &&
+           !('notes' in request.resource.data) &&
+           !('updatedAt' in request.resource.data) &&
+           (
+             request.resource.data.get('verified', false) == false ||
+             ('email_verified' in request.auth.token && request.auth.token.email_verified == true)
+           ) &&
+           tokenEmailMatches(request.resource.data.email) &&
+           (
+             request.resource.data.role == 'user' ||
+             (isOwnerSuperAdmin() && request.resource.data.role == 'superadmin')
+           )) ||
+          (isOwnerSuperAdmin() &&
+           (
+             (isOwnerUid(uid) && request.resource.data.role == 'superadmin') ||
+             (!isOwnerUid(uid) && request.resource.data.role in ['user', 'admin'])
+           ) &&
+           (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt == request.time))
+        ) &&
+        isRecent(request.resource.data.createdAt) &&
+        (!('lastActiveAt' in request.resource.data) || isRecent(request.resource.data.lastActiveAt));
+
+      // Both self-update and admin-update run full isValidUser() schema validation.
+      allow update: if isValidUser(request.resource.data, uid) &&
+        (isSelfUserUpdate(uid) || isAdminUserUpdate(uid));
+
+      // Only the 2 owner superadmins can delete user profile documents.
+      allow delete: if isOwnerSuperAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Domain Validators & Rules: app_config/{docId}
+    // -------------------------------------------------------------------------
+
+    function isValidAppConfigMeta(data) {
+      return data.keys().size() >= 1 &&
+        data.keys().size() <= 30 &&
+        isValidOptionalBool(data, 'enabled') &&
+        isValidOptionalIntRange(data, 'schemaVersion', 1, 100) &&
+        (!('updatedAt' in data) || isRecent(data.updatedAt)) &&
+        (!('updatedBy' in data) ||
+         (data.updatedBy is string && data.updatedBy == request.auth.uid)) &&
+        (!('updatedByEmail' in data) ||
+         (isValidEmail(data.updatedByEmail) && tokenEmailMatches(data.updatedByEmail)));
+    }
+
+    function isValidUpdateConfig(data) {
+      return isValidAppConfigMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'enabled', 'schemaVersion', 'updatedAt', 'updatedBy', 'updatedByEmail',
+          'latestVersion', 'version', 'minVersion', 'minSupportedVersion',
+          'latestVersionCode', 'minVersionCode', 'apkUrl', 'downloadUrl',
+          'releaseUrl', 'apkSha256', 'apkSize', 'title', 'releaseNotes',
+          'notes', 'changelog', 'forceUpdate', 'mandatory', 'channel', 'publishedAt'
+        ]) &&
+        isValidOptionalString(data, 'latestVersion', 0, 32) &&
+        isValidOptionalString(data, 'version', 0, 32) &&
+        isValidOptionalString(data, 'minVersion', 0, 32) &&
+        isValidOptionalString(data, 'minSupportedVersion', 0, 32) &&
+        isValidOptionalIntRange(data, 'latestVersionCode', 0, 1000000) &&
+        isValidOptionalIntRange(data, 'minVersionCode', 0, 1000000) &&
+        (!('minVersionCode' in data) || !('latestVersionCode' in data) ||
+         data.minVersionCode <= data.latestVersionCode) &&
+        isValidOptionalHttpsUrl(data, 'apkUrl', 512) &&
+        isValidOptionalHttpsUrl(data, 'downloadUrl', 512) &&
+        isValidOptionalHttpsUrl(data, 'releaseUrl', 512) &&
+        (!('apkSha256' in data) ||
+         (data.apkSha256 is string &&
+          (data.apkSha256.size() == 0 || data.apkSha256.matches("^[a-fA-F0-9]{64}$")))) &&
+        isValidOptionalIntRange(data, 'apkSize', 0, 2000000000) &&
+        isValidOptionalString(data, 'title', 0, 120) &&
+        isValidOptionalString(data, 'releaseNotes', 0, 4000) &&
+        isValidOptionalString(data, 'notes', 0, 4000) &&
+        isValidOptionalString(data, 'changelog', 0, 4000) &&
+        isValidOptionalBool(data, 'forceUpdate') &&
+        isValidOptionalBool(data, 'mandatory') &&
+        (!('channel' in data) ||
+         (data.channel is string && data.channel in ['stable', 'beta', 'alpha'])) &&
+        isValidOptionalTimestamp(data, 'publishedAt');
+    }
+
+    function isValidFestivalConfig(data) {
+      return isValidAppConfigMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'enabled', 'schemaVersion', 'updatedAt', 'updatedBy', 'updatedByEmail',
+          'active', 'name', 'festivalName', 'festivalId', 'themeKey', 'iconVariant',
+          'doodleUrl', 'logoUrl', 'lottieUrl', 'accentColor', 'secondaryColor',
+          'bannerText', 'greeting', 'showSplashOverlay', 'showDoodle',
+          'particlesEnabled', 'startAt', 'endAt'
+        ]) &&
+        isValidOptionalBool(data, 'active') &&
+        isValidOptionalString(data, 'name', 0, 80) &&
+        isValidOptionalString(data, 'festivalName', 0, 80) &&
+        isValidOptionalString(data, 'festivalId', 0, 64) &&
+        isValidOptionalString(data, 'themeKey', 0, 64) &&
+        isValidOptionalString(data, 'iconVariant', 0, 64) &&
+        isValidOptionalHttpsUrl(data, 'doodleUrl', 512) &&
+        isValidOptionalHttpsUrl(data, 'logoUrl', 512) &&
+        isValidOptionalHttpsUrl(data, 'lottieUrl', 512) &&
+        isValidOptionalHexColor(data, 'accentColor') &&
+        isValidOptionalHexColor(data, 'secondaryColor') &&
+        isValidOptionalString(data, 'bannerText', 0, 240) &&
+        isValidOptionalString(data, 'greeting', 0, 240) &&
+        isValidOptionalBool(data, 'showSplashOverlay') &&
+        isValidOptionalBool(data, 'showDoodle') &&
+        isValidOptionalBool(data, 'particlesEnabled') &&
+        isValidOptionalTimestamp(data, 'startAt') &&
+        isValidOptionalTimestamp(data, 'endAt') &&
+        (!('startAt' in data) || !('endAt' in data) || data.endAt >= data.startAt);
+    }
+
+    function isValidRemoteConfig(data) {
+      return isValidAppConfigMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'enabled', 'schemaVersion', 'updatedAt', 'updatedBy', 'updatedByEmail',
+          'maintenanceMode', 'maintenanceMessage', 'killSwitch',
+          'listenTogetherEnabled', 'partyMaxMembers', 'downloadsEnabled',
+          'lyricsEnabled', 'aiSuggestionsEnabled', 'adsEnabled', 'telemetryEnabled',
+          'minApiLevel', 'heartbeatIntervalSec', 'updateCheckIntervalSec',
+          'apiBaseUrl', 'partyServerUrl', 'supportUrl', 'privacyUrl', 'flags'
+        ]) &&
+        isValidOptionalBool(data, 'maintenanceMode') &&
+        isValidOptionalString(data, 'maintenanceMessage', 0, 500) &&
+        isValidOptionalBool(data, 'killSwitch') &&
+        isValidOptionalBool(data, 'listenTogetherEnabled') &&
+        isValidOptionalIntRange(data, 'partyMaxMembers', 2, 50) &&
+        isValidOptionalBool(data, 'downloadsEnabled') &&
+        isValidOptionalBool(data, 'lyricsEnabled') &&
+        isValidOptionalBool(data, 'aiSuggestionsEnabled') &&
+        isValidOptionalBool(data, 'adsEnabled') &&
+        isValidOptionalBool(data, 'telemetryEnabled') &&
+        isValidOptionalIntRange(data, 'minApiLevel', 1, 100) &&
+        isValidOptionalIntRange(data, 'heartbeatIntervalSec', 10, 3600) &&
+        isValidOptionalIntRange(data, 'updateCheckIntervalSec', 60, 86400) &&
+        isValidOptionalHttpsUrl(data, 'apiBaseUrl', 512) &&
+        isValidOptionalHttpsUrl(data, 'partyServerUrl', 512) &&
+        isValidOptionalHttpsUrl(data, 'supportUrl', 512) &&
+        isValidOptionalHttpsUrl(data, 'privacyUrl', 512) &&
+        (!('flags' in data) || (data.flags is map && data.flags.size() <= 20));
+    }
+
+    function isValidAnnouncementConfig(data) {
+      return isValidAppConfigMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'enabled', 'schemaVersion', 'updatedAt', 'updatedBy', 'updatedByEmail',
+          'active', 'id', 'title', 'message', 'body', 'ctaLabel', 'ctaText',
+          'ctaUrl', 'imageUrl', 'severity', 'type', 'dismissible',
+          'targetVersions', 'minVersionCode', 'maxVersionCode', 'startAt', 'endAt'
+        ]) &&
+        isValidOptionalBool(data, 'active') &&
+        isValidOptionalString(data, 'id', 0, 64) &&
+        isValidOptionalString(data, 'title', 0, 120) &&
+        isValidOptionalString(data, 'message', 0, 1000) &&
+        isValidOptionalString(data, 'body', 0, 1000) &&
+        isValidOptionalString(data, 'ctaLabel', 0, 40) &&
+        isValidOptionalString(data, 'ctaText', 0, 40) &&
+        isValidOptionalHttpsUrl(data, 'ctaUrl', 512) &&
+        isValidOptionalHttpsUrl(data, 'imageUrl', 512) &&
+        (!('severity' in data) ||
+         (data.severity is string &&
+          data.severity in ['info', 'warning', 'critical', 'promo', 'celebration'])) &&
+        (!('type' in data) ||
+         (data.type is string && data.type in ['banner', 'dialog', 'toast', 'sheet'])) &&
+        isValidOptionalBool(data, 'dismissible') &&
+        (!('targetVersions' in data) || isValidShortStringList(data.targetVersions, 32)) &&
+        isValidOptionalIntRange(data, 'minVersionCode', 0, 1000000) &&
+        isValidOptionalIntRange(data, 'maxVersionCode', 0, 1000000) &&
+        (!('minVersionCode' in data) || !('maxVersionCode' in data) ||
+         data.maxVersionCode >= data.minVersionCode) &&
+        isValidOptionalTimestamp(data, 'startAt') &&
+        isValidOptionalTimestamp(data, 'endAt') &&
+        (!('startAt' in data) || !('endAt' in data) || data.endAt >= data.startAt);
+    }
+
+    function isSlotHttps512(val) {
+      return val is string && val.size() <= 512 &&
+        val.matches("^(|https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?([/?#].*)?)$");
+    }
+
+    // Compact per-slot map validators (stay well below Firestore's 1,000-expression limit).
+    function isSlotStrBound(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidSlotStringMap(m, maxLen) {
+      return m is map && (
+        (m.keys().hasOnly(['slot_0', 'slot_1', 'slot_2', 'slot_3', 'slot_4']) &&
+          isSlotStrBound(m.get('slot_0', ''), maxLen) &&
+          isSlotStrBound(m.get('slot_1', ''), maxLen) &&
+          isSlotStrBound(m.get('slot_2', ''), maxLen) &&
+          isSlotStrBound(m.get('slot_3', ''), maxLen) &&
+          isSlotStrBound(m.get('slot_4', ''), maxLen)) ||
+        (m.keys().hasOnly(['0', '1', '2', '3', '4']) &&
+          isSlotStrBound(m.get('0', ''), maxLen) &&
+          isSlotStrBound(m.get('1', ''), maxLen) &&
+          isSlotStrBound(m.get('2', ''), maxLen) &&
+          isSlotStrBound(m.get('3', ''), maxLen) &&
+          isSlotStrBound(m.get('4', ''), maxLen))
+      );
+    }
+
+    function isValidSlotEndpointMap(m) {
+      return m is map && (
+        (m.keys().hasOnly(['slot_0', 'slot_1', 'slot_2', 'slot_3', 'slot_4']) &&
+          isSlotHttps512(m.get('slot_0', '')) &&
+          isSlotHttps512(m.get('slot_1', '')) &&
+          isSlotHttps512(m.get('slot_2', '')) &&
+          isSlotHttps512(m.get('slot_3', '')) &&
+          isSlotHttps512(m.get('slot_4', ''))) ||
+        (m.keys().hasOnly(['0', '1', '2', '3', '4']) &&
+          isSlotHttps512(m.get('0', '')) &&
+          isSlotHttps512(m.get('1', '')) &&
+          isSlotHttps512(m.get('2', '')) &&
+          isSlotHttps512(m.get('3', '')) &&
+          isSlotHttps512(m.get('4', '')))
+      );
+    }
+
+    function isValidSlotStatusMap(m) {
+      let allowed = ['active', 'standby', 'failed'];
+      return m is map && (
+        (m.keys().hasOnly(['slot_0', 'slot_1', 'slot_2', 'slot_3', 'slot_4']) &&
+          m.get('slot_0', 'standby') in allowed &&
+          m.get('slot_1', 'standby') in allowed &&
+          m.get('slot_2', 'standby') in allowed &&
+          m.get('slot_3', 'standby') in allowed &&
+          m.get('slot_4', 'standby') in allowed) ||
+        (m.keys().hasOnly(['0', '1', '2', '3', '4']) &&
+          m.get('0', 'standby') in allowed &&
+          m.get('1', 'standby') in allowed &&
+          m.get('2', 'standby') in allowed &&
+          m.get('3', 'standby') in allowed &&
+          m.get('4', 'standby') in allowed)
+      );
+    }
+
+    function isValidApiPoolConfig(data) {
+      return hasOnlyAllowedFields(data, [
+          'enabled', 'schemaVersion', 'updatedAt', 'updatedBy', 'updatedByEmail',
+          'activeSlot', 'autoFailover', 'slotLabels', 'slotTypes',
+          'slotEndpoints', 'slotKeys', 'slotStatus', 'lastFailoverAt', 'lastError'
+        ]) &&
+        isValidAppConfigMeta(data) &&
+        isValidOptionalIntRange(data, 'activeSlot', 0, 4) &&
+        isValidOptionalBool(data, 'autoFailover') &&
+        (!('slotLabels' in data) || isValidSlotStringMap(data.slotLabels, 80)) &&
+        (!('slotTypes' in data) || isValidSlotStringMap(data.slotTypes, 64)) &&
+        (!('slotEndpoints' in data) || isValidSlotEndpointMap(data.slotEndpoints)) &&
+        (!('slotKeys' in data) || isValidSlotStringMap(data.slotKeys, 256)) &&
+        (!('slotStatus' in data) || isValidSlotStatusMap(data.slotStatus)) &&
+        isValidOptionalTimestamp(data, 'lastFailoverAt') &&
+        isValidOptionalString(data, 'lastError', 0, 300);
+    }
+
+    function isValidAppConfig(docId, data) {
+      return (docId == 'update' && isValidUpdateConfig(data)) ||
+             (docId == 'festival' && isValidFestivalConfig(data)) ||
+             (docId == 'remote' && isValidRemoteConfig(data)) ||
+             (docId == 'announcement' && isValidAnnouncementConfig(data)) ||
+             (docId == 'api_pool' && isValidApiPoolConfig(data));
+    }
+
+    match /app_config/{docId} {
+      // Explicitly requested public `get` for the 4 pre-login config docs;
+      // `api_pool` requires authentication to reduce anonymous key scraping.
+      allow get: if docId in ['update', 'festival', 'remote', 'announcement'] ||
+                    (docId == 'api_pool' && isAuthenticated());
+      allow list: if isOwnerSuperAdmin();
+
+      allow create, update: if isOwnerSuperAdmin() &&
+        docId in ['update', 'festival', 'remote', 'announcement', 'api_pool'] &&
+        isValidAppConfig(docId, request.resource.data);
+
+      allow delete: if isOwnerSuperAdmin() &&
+        docId in ['update', 'festival', 'remote', 'announcement', 'api_pool'];
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Domain Validators & Rules: analytics_daily, analytics_summary, install_events
+    // -------------------------------------------------------------------------
+
+    function isValidAnalyticsDaily(dateId, data) {
+      return isValidDateId(dateId) &&
+        hasOnlyAllowedFields(data, [
+          'date', 'downloads', 'plays', 'activeCount', 'newUsers',
+          'updates', 'versionCounts', 'platformCounts', 'updatedAt'
+        ]) &&
+        (!('date' in data) || data.date == dateId) &&
+        isValidOptionalIntRange(data, 'downloads', 0, 100000000) &&
+        isValidOptionalIntRange(data, 'plays', 0, 100000000) &&
+        isValidOptionalIntRange(data, 'activeCount', 0, 100000000) &&
+        isValidOptionalIntRange(data, 'newUsers', 0, 100000000) &&
+        isValidOptionalIntRange(data, 'updates', 0, 100000000) &&
+        (!('versionCounts' in data) ||
+         (data.versionCounts is map && data.versionCounts.size() <= 50)) &&
+        (!('platformCounts' in data) ||
+         (data.platformCounts is map && data.platformCounts.size() <= 15)) &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    match /analytics_daily/{dateId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidAnalyticsDaily(dateId, request.resource.data);
+      allow delete: if isSuperAdmin();
+    }
+
+    function isValidAnalyticsSummary(data) {
+      return hasOnlyAllowedFields(data, [
+          'totalDownloads', 'totalUpdates', 'totalPlays', 'totalUsers',
+          'activeNow', 'activeToday', 'latestVersion',
+          'versionCounts', 'platformCounts', 'updatedAt'
+        ]) &&
+        isValidOptionalIntRange(data, 'totalDownloads', 0, 1000000000) &&
+        isValidOptionalIntRange(data, 'totalUpdates', 0, 1000000000) &&
+        isValidOptionalIntRange(data, 'totalPlays', 0, 1000000000) &&
+        isValidOptionalIntRange(data, 'totalUsers', 0, 1000000000) &&
+        isValidOptionalIntRange(data, 'activeNow', 0, 1000000000) &&
+        isValidOptionalIntRange(data, 'activeToday', 0, 1000000000) &&
+        isValidOptionalString(data, 'latestVersion', 0, 32) &&
+        (!('versionCounts' in data) ||
+         (data.versionCounts is map && data.versionCounts.size() <= 50)) &&
+        (!('platformCounts' in data) ||
+         (data.platformCounts is map && data.platformCounts.size() <= 15)) &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    match /analytics_summary/{docId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() &&
+        docId.matches("^[a-zA-Z0-9_-]{1,64}$") &&
+        isValidAnalyticsSummary(request.resource.data);
+      allow delete: if isSuperAdmin();
+    }
+
+    function isValidInstallEvent(eventId, data) {
+      return eventId.matches("^[a-zA-Z0-9._:-]{8,128}$") &&
+        hasOnlyAllowedFields(data, [
+          'eventId', 'uid', 'type', 'appVersion', 'platform',
+          'installId', 'date', 'previousVersion', 'trackId', 'createdAt'
+        ]) &&
+        hasRequiredFields(data, ['eventId', 'uid', 'type', 'appVersion', 'platform', 'createdAt']) &&
+        data.eventId == eventId &&
+        data.uid is string && data.uid == request.auth.uid &&
+        data.type is string && data.type in ['install', 'update', 'play', 'active_ping'] &&
+        data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32 &&
+        isValidPlatform(data.platform) &&
+        (!('installId' in data) || isValidInstallId(data.installId)) &&
+        (!('date' in data) || isValidDateId(data.date)) &&
+        isValidOptionalString(data, 'previousVersion', 0, 32) &&
+        isValidOptionalString(data, 'trackId', 0, 64) &&
+        isRecent(data.createdAt);
+    }
+
+    match /install_events/{eventId} {
+      // Admin-only analytics inspection and pruning; clients append-only create.
+      allow read: if isAdmin();
+      allow create: if isAuthenticated() && isValidInstallEvent(eventId, request.resource.data);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Domain Validator & Rules: devices/{installId}
+    // -------------------------------------------------------------------------
+
+    function isValidDevice(installId, data) {
+      return isValidInstallId(installId) &&
+        hasOnlyAllowedFields(data, [
+          'uid', 'installId', 'appVersion', 'appVersionCode', 'platform',
+          'isPlaying', 'lastSeenAt', 'deviceModel', 'osVersion',
+          'currentTrackId', 'locale', 'createdAt'
+        ]) &&
+        hasRequiredFields(data, ['uid', 'appVersion', 'platform', 'isPlaying', 'lastSeenAt']) &&
+        isValidUidString(data.uid) &&
+        (!('installId' in data) || data.installId == installId) &&
+        data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32 &&
+        isValidOptionalIntRange(data, 'appVersionCode', 0, 1000000) &&
+        isValidPlatform(data.platform) &&
+        data.isPlaying is bool &&
+        isRecent(data.lastSeenAt) &&
+        isValidOptionalString(data, 'deviceModel', 0, 100) &&
+        isValidOptionalString(data, 'osVersion', 0, 32) &&
+        isValidOptionalString(data, 'currentTrackId', 0, 64) &&
+        isValidOptionalString(data, 'locale', 0, 16) &&
+        isValidOptionalTimestamp(data, 'createdAt');
+    }
+
+    match /devices/{installId} {
+      // Device telemetry is readable by verified admins only.
+      allow read: if isAdmin();
+
+      // Owner-bound create (works with Firebase Anonymous Auth or PulseML ID).
+      allow create: if isAuthenticated() &&
+        request.resource.data.uid == request.auth.uid &&
+        isValidDevice(installId, request.resource.data) &&
+        (!('createdAt' in request.resource.data) || isRecent(request.resource.data.createdAt));
+
+      // Owner-only update; `uid`, `installId`, and `createdAt` cannot be hijacked.
+      allow update: if isDocOwner() &&
+        isValidDevice(installId, request.resource.data) &&
+        areImmutableFieldsUnchanged(['uid', 'installId', 'createdAt']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'appVersion', 'appVersionCode', 'platform', 'isPlaying',
+          'lastSeenAt', 'deviceModel', 'osVersion', 'currentTrackId', 'locale'
+        ]);
+
+      allow delete: if isAdmin() || isDocOwner();
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Domain Validator & Rules: parties/{code} (Listen Together)
+    // -------------------------------------------------------------------------
+
+    function isValidParty(code, data, checkQueue) {
+      let maxCap = data.get('maxMembers', 10);
+      return isValidPartyCode(code) &&
+        data.keys().hasOnly([
+          'code', 'hostUid', 'hostName', 'memberUids', 'memberNames',
+          'maxMembers', 'status', 'hostOnlyControl', 'isPlaying', 'positionMs',
+          'currentTrackId', 'currentTrackTitle', 'currentTrackArtist',
+          'currentTrackArtUrl', 'queue', 'createdAt', 'updatedAt', 'expiresAt'
+        ]) &&
+        data.keys().hasAll(['code', 'hostUid', 'memberUids', 'status', 'createdAt', 'updatedAt']) &&
+        data.code == code &&
+        isValidUidString(data.hostUid) &&
+        isValidOptionalString(data, 'hostName', 1, 60) &&
+        isValidMemberUidList(data.memberUids) &&
+        (data.hostUid in data.memberUids) &&
+        (!('memberNames' in data) ||
+         (data.memberNames is map &&
+          data.memberNames.size() <= 10 &&
+          data.memberNames.keys().hasOnly(data.memberUids) &&
+          (!(data.hostUid in data.memberNames) ||
+           isValidShortStringItem(data.memberNames[data.hostUid], 60)))) &&
+        isValidOptionalIntRange(data, 'maxMembers', 2, 10) &&
+        data.memberUids.size() <= maxCap &&
+        data.status in ['open', 'locked', 'ended'] &&
+        isValidOptionalBool(data, 'hostOnlyControl') &&
+        isValidOptionalBool(data, 'isPlaying') &&
+        isValidOptionalIntRange(data, 'positionMs', 0, 86400000) &&
+        isValidOptionalString(data, 'currentTrackId', 0, 64) &&
+        isValidOptionalString(data, 'currentTrackTitle', 0, 200) &&
+        isValidOptionalString(data, 'currentTrackArtist', 0, 200) &&
+        isValidOptionalHttpsUrl(data, 'currentTrackArtUrl', 512) &&
+        (!('queue' in data) ||
+         (data.queue is list && data.queue.size() <= 10 && (!checkQueue || isValidQueueIdListElements(data.queue)))) &&
+        data.createdAt is timestamp &&
+        isRecent(data.updatedAt) &&
+        isValidOptionalTimestamp(data, 'expiresAt');
+    }
+
+    function memberNameChangeOnlySelf(affected) {
+      let newNames = request.resource.data.get('memberNames', {});
+      let oldNames = resource.data.get('memberNames', {});
+      return !('memberNames' in affected) ||
+        (
+          newNames.diff(oldNames).affectedKeys().hasOnly([request.auth.uid]) &&
+          (!(request.auth.uid in newNames) ||
+           isValidShortStringItem(newNames[request.auth.uid], 60))
+        );
+    }
+
+    function isPartyUpdateAllowed(code) {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let isHost = resource.data.hostUid == request.auth.uid;
+      let isMember = request.auth.uid in resource.data.memberUids;
+      return isAuthenticated() &&
+        isValidParty(code, request.resource.data, 'queue' in affected) && (
+          // Host update
+          (isHost &&
+            !affected.hasAny(['code', 'hostUid', 'createdAt']) &&
+            (resource.data.status != 'ended' || request.resource.data.status == 'ended')) ||
+          // Member leave (self-remove only)
+          (!isHost && isMember &&
+            affected.hasOnly(['memberUids', 'memberNames', 'updatedAt']) &&
+            request.resource.data.memberUids.size() == resource.data.memberUids.size() - 1 &&
+            resource.data.memberUids.hasAll(request.resource.data.memberUids) &&
+            !(request.auth.uid in request.resource.data.memberUids) &&
+            memberNameChangeOnlySelf(affected)) ||
+          // Member playback/queue update (when hostOnlyControl is false)
+          (isMember &&
+            resource.data.status != 'ended' &&
+            resource.data.get('hostOnlyControl', false) != true &&
+            affected.hasOnly([
+              'isPlaying', 'positionMs', 'currentTrackId', 'currentTrackTitle',
+              'currentTrackArtist', 'currentTrackArtUrl', 'queue', 'updatedAt'
+            ])) ||
+          // New member self-join on open party
+          (!isMember &&
+            resource.data.status == 'open' &&
+            affected.hasOnly(['memberUids', 'memberNames', 'updatedAt']) &&
+            request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1 &&
+            request.resource.data.memberUids.hasAll(resource.data.memberUids) &&
+            (request.auth.uid in request.resource.data.memberUids) &&
+            memberNameChangeOnlySelf(affected))
+        );
+    }
+
+    match /parties/{code} {
+      // Exact 6-char room code lookup for authenticated listeners; no wide `list`.
+      allow get: if isAuthenticated() && isValidPartyCode(code);
+      allow list: if isAdmin();
+
+      allow create: if isAuthenticated() &&
+        isValidPartyCode(code) &&
+        request.resource.data.hostUid == request.auth.uid &&
+        request.resource.data.memberUids == [request.auth.uid] &&
+        isRecent(request.resource.data.createdAt) &&
+        isValidParty(code, request.resource.data, true);
+
+      allow update: if isPartyUpdateAllowed(code);
+
+      allow delete: if isAdmin() ||
+        (isAuthenticated() && resource.data.hostUid == request.auth.uid);
+
+      // Rich track metadata subcollection (prevents orphaned docs & concurrent array overwrites).
+      match /queue/{itemId} {
+        function partyPath() {
+          return /databases/$(database)/documents/parties/$(code);
+        }
+        function canEditPartyData(p) {
+          return p.status != 'ended' && (
+            p.hostUid == request.auth.uid ||
+            ((request.auth.uid in p.memberUids) && p.get('hostOnlyControl', false) != true)
+          );
+        }
+        function canEditPartyQueue() {
+          return isAuthenticated() &&
+            exists(partyPath()) &&
+            canEditPartyData(get(partyPath()).data);
+        }
+
+        allow read: if isAuthenticated() && isValidPartyCode(code) && exists(partyPath());
+        allow create: if isValidPartyCode(code) &&
+          canEditPartyQueue() &&
+          request.resource.data.addedBy == request.auth.uid &&
+          isRecent(request.resource.data.addedAt) &&
+          isValidQueueTrackMap(itemId, request.resource.data);
+        allow update: if isValidPartyCode(code) &&
+          canEditPartyQueue() &&
+          areImmutableFieldsUnchanged(['id', 'addedBy', 'addedAt']) &&
+          isValidQueueTrackMap(itemId, request.resource.data);
+        allow delete: if isValidPartyCode(code) && (
+          isAdmin() ||
+          canEditPartyQueue()
+        );
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Domain Validator & Rules: audit_logs/{logId} (Immutable Admin Trail)
+    // -------------------------------------------------------------------------
+
+    function isValidAuditLog(logId, data) {
+      return logId.matches("^[a-zA-Z0-9_-]{8,128}$") &&
+        hasOnlyAllowedFields(data, [
+          'actorUid', 'actorEmail', 'actorRole', 'action', 'targetPath',
+          'targetId', 'summary', 'beforeSummary', 'afterSummary',
+          'diffKeys', 'appVersion', 'createdAt'
+        ]) &&
+        hasRequiredFields(data, ['actorUid', 'action', 'targetPath', 'createdAt']) &&
+        data.actorUid is string && data.actorUid == request.auth.uid &&
+        (!('actorEmail' in data) ||
+         (isValidEmail(data.actorEmail) && tokenEmailMatches(data.actorEmail))) &&
+        (!('actorRole' in data) ||
+         (data.actorRole is string && (
+           data.actorRole == 'admin' ||
+           (data.actorRole == 'superadmin' && isSuperAdmin())
+         ))) &&
+        data.action is string && data.action.matches("^[a-zA-Z0-9_.:-]{2,64}$") &&
+        data.targetPath is string && data.targetPath.matches("^[a-zA-Z0-9/_.:-]{1,200}$") &&
+        isValidOptionalString(data, 'targetId', 0, 128) &&
+        isValidOptionalString(data, 'summary', 0, 500) &&
+        isValidOptionalString(data, 'beforeSummary', 0, 1000) &&
+        isValidOptionalString(data, 'afterSummary', 0, 1000) &&
+        (!('diffKeys' in data) || isValidShortStringList(data.diffKeys, 64)) &&
+        isValidOptionalString(data, 'appVersion', 0, 32) &&
+        // Require server timestamp (`FieldValue.serverTimestamp()` / REST REQUEST_TIME).
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidAuditLog(logId, request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Domain Validator & Rules: api_health/{slotId} (Client -> Admin Alerts)
+    // -------------------------------------------------------------------------
+
+    function isValidApiHealthSlotId(slotId) {
+      return slotId is string && slotId.matches("^slot_[0-4]$");
+    }
+
+    function isValidApiHealth(slotId, data) {
+      return isValidApiHealthSlotId(slotId) &&
+        hasOnlyAllowedFields(data, [
+          'slotId', 'status', 'errorCode', 'errorMessage',
+          'appVersion', 'reportedByUid', 'reportedAt'
+        ]) &&
+        hasRequiredFields(data, ['slotId', 'status', 'reportedByUid', 'reportedAt']) &&
+        data.slotId == slotId &&
+        data.status is string && data.status in ['failed', 'degraded', 'ok'] &&
+        isValidOptionalString(data, 'errorCode', 0, 64) &&
+        isValidOptionalString(data, 'errorMessage', 0, 240) &&
+        isValidOptionalString(data, 'appVersion', 0, 32) &&
+        data.reportedByUid is string && data.reportedByUid == request.auth.uid &&
+        isRecent(data.reportedAt);
+    }
+
+    match /api_health/{slotId} {
+      // Only the 2 owner superadmins may read or prune client health alerts.
+      allow read, delete: if isOwnerSuperAdmin();
+      // Any authenticated listener may report status for a valid slot (0..4).
+      allow create, update: if isAuthenticated() &&
+        isValidApiHealth(slotId, request.resource.data);
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Domain Validator & Rules: wrapped_overrides/{uid}
+    // -------------------------------------------------------------------------
+
+    function isValidWrappedOverride(uid, data) {
+      return isValidUidString(uid) &&
+        hasOnlyAllowedFields(data, [
+          'year', 'title', 'subtitle', 'accentColor', 'bannerUrl',
+          'featuredTrackIds', 'customMessage', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['updatedAt']) &&
+        isValidOptionalString(data, 'year', 0, 8) &&
+        isValidOptionalString(data, 'title', 0, 120) &&
+        isValidOptionalString(data, 'subtitle', 0, 240) &&
+        isValidOptionalHexColor(data, 'accentColor') &&
+        isValidOptionalHttpsUrl(data, 'bannerUrl', 512) &&
+        (!('featuredTrackIds' in data) || isValidShortStringList(data.featuredTrackIds, 64)) &&
+        isValidOptionalString(data, 'customMessage', 0, 500) &&
+        isRecent(data.updatedAt);
+    }
+
+    match /wrapped_overrides/{uid} {
+      allow read: if isOwner(uid) || isOwnerSuperAdmin();
+      allow create, update: if isOwnerSuperAdmin() &&
+        isValidWrappedOverride(uid, request.resource.data);
+      allow delete: if isOwnerSuperAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. Catch-All Default Deny
+    // -------------------------------------------------------------------------
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

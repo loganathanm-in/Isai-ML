@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Isai ML — Spatial Liquid-Glass Music</title>
+  <meta name="description" content="Isai ML by Lokesh M (@loki.uiux) & Loganathan · Innovation Hacks. Liquid-glass Android music player with word-synced lyrics, USB DAC bit-perfect audio, offline vault, Listen Together rooms, and live Admin control." />
+  <meta name="theme-color" content="#04070F" />
+  <link rel="icon" type="image/png" href="/assets/isaiml_icon_square.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="ambient-mesh" aria-hidden="true">
+    <div class="mesh-wash mesh-a"></div>
+    <div class="mesh-wash mesh-b"></div>
+    <div class="mesh-wash mesh-c"></div>
+  </div>
+
+  <!-- Minimal Floating Navigation -->
+  <header class="top-nav">
+    <a class="brand" href="#top" aria-label="Isai ML Home">
+      <img src="/assets/isaiml_icon_square.png" alt="Isai ML icon" class="brand-icon" />
+      <img src="/assets/isaiml_wordmark_darkmode.png" alt="Isai ML" class="brand-wordmark" />
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#features">Experience</a>
+      <a href="#admin">Admin OS</a>
+      <a href="#links">Deep Links</a>
+      <a href="#download" class="nav-cta">Get APK</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- Dynamic Deep-Link Banner (shown automatically on /song/<id> or /invite/<code>) -->
+    <section id="deeplink-banner" class="deeplink-banner" hidden>
+      <div class="deeplink-inner">
+        <span class="deeplink-eyebrow" id="deeplink-type">OPENING IN ISAI ML</span>
+        <p id="deeplink-msg">Handing off this link directly to your phone…</p>
+        <div class="deeplink-actions">
+          <a id="deeplink-open-btn" class="btn btn-primary" href="isaiml://open">Open in Isai ML App</a>
+          <a class="btn btn-ghost" href="#download">Install APK Instead</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Editorial Hero + 3D Interactive Liquid-Glass Phone Stage -->
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">ANDROID 8–16 · BUILT BY INNOVATION HACKS</p>
+        <h1>Music shaped in <span class="accent">liquid glass.</span></h1>
+        <p class="lead">
+          Word-synced karaoke lyrics, USB DAC bit-perfect playback, offline lossless vault, Listen Together jam rooms, and live seasonal updates — zero subscriptions, zero clutter.
+        </p>
+
+        <div class="hero-actions" id="download">
+          <a class="btn btn-primary" id="apk-download-btn" href="../APP/IsaiML.apk" download>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 17v1.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V17"/>
+            </svg>
+            Download Isai ML v1.12
+          </a>
+          <a class="btn btn-ghost" id="open-app-hero" href="isaiml://open">Open Installed App</a>
+        </div>
+
+        <dl class="hero-specs">
+          <div>
+            <dt>83.5 MB</dt>
+            <dd>Universal signed APK</dd>
+          </div>
+          <div>
+            <dt>320 kbps</dt>
+            <dd>Lossless &amp; DAC ready</dd>
+          </div>
+          <div>
+            <dt>v1.12</dt>
+            <dd>Build #48 · Live Cloud</dd>
+          </div>
+        </dl>
+      </div>
+
+      <!-- 3D Perspective Interactive Phone Stage -->
+      <div class="stage-wrap">
+        <div class="phone-stage" id="phone-stage" tabindex="0" aria-label="Interactive Isai ML app preview">
+          <div class="phone-bezel">
+            <div class="phone-notch"></div>
+            <div class="phone-screen">
+              <div class="screen-top">
+                <span class="status-time" id="status-time">09:41</span>
+                <img src="/assets/isaiml_wordmark_darkmode.png" alt="" class="mini-wordmark" />
+                <span class="status-pill">HQ</span>
+              </div>
+
+              <!-- Interactive View 1: Now Playing -->
+              <div class="phone-view is-active" data-view="player">
+                <div class="album-stage">
+                  <div class="album-art" id="album-art">
+                    <div class="vinyl-sheen"></div>
+                    <img src="/assets/isaiml_icon_square.png" alt="Now Playing artwork" />
+                  </div>
+                </div>
+                <div class="track-meta">
+                  <div>
+                    <h2 id="track-title">Midnight Monsoon</h2>
+                    <p id="track-artist">Isai ML Spatial Demo · 24-bit</p>
+                  </div>
+                  <button class="heart-btn" id="heart-btn" aria-label="Like track">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M12 20s-7-4.5-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.5-9 9-9 9Z"/>
+                    </svg>
+                  </button>
+                </div>
+                <canvas id="spectrum-canvas" width="320" height="58" aria-label="Live audio spectrum"></canvas>
+                <div class="progress-rail">
+                  <div class="progress-fill" id="progress-fill"></div>
+                </div>
+                <div class="time-row">
+                  <span id="elapsed-time">1:18</span>
+                  <span>3:44</span>
+                </div>
+                <div class="transport">
+                  <button class="ctrl-icon" id="prev-btn" aria-label="Previous track">‹</button>
+                  <button class="ctrl-play" id="play-toggle" aria-label="Play or pause preview">
+                    <span id="play-glyph">▶</span>
+                  </button>
+                  <button class="ctrl-icon" id="next-btn" aria-label="Next track">›</button>
+                </div>
+              </div>
+
+              <!-- Interactive View 2: Word-Synced Lyrics -->
+              <div class="phone-view" data-view="lyrics">
+                <p class="view-kicker">WORD-SYNCED LYRICS</p>
+                <div class="lyrics-stack" id="lyrics-stack">
+                  <p class="lyric-line">Feel the city fade to sapphire blue,</p>
+                  <p class="lyric-line is-now">Every beat arrives crystal and true.</p>
+                  <p class="lyric-line">No noise, no pause, just pure room tone,</p>
+                  <p class="lyric-line">Liquid glass glowing right inside your phone.</p>
+                  <p class="lyric-line">Late-night melodies drift across the rain,</p>
+                  <p class="lyric-line">Press play once — stay until morning again.</p>
+                </div>
+              </div>
+
+              <!-- Interactive View 3: Listening Pulse Bar Card -->
+              <div class="phone-view" data-view="pulse">
+                <div class="pulse-head">
+                  <p class="view-kicker">ISAI ML LISTENING PULSE</p>
+                  <span class="pulse-total">142 plays</span>
+                </div>
+                <div class="pulse-bars">
+                  <div class="pulse-row">
+                    <div class="pulse-label"><span>Ilaiyaraaja</span><span class="c-cyan">58×</span></div>
+                    <div class="bar-track"><div class="bar-fill bg-cyan" style="width:94%"></div></div>
+                  </div>
+                  <div class="pulse-row">
+                    <div class="pulse-label"><span>A.R. Rahman</span><span class="c-blue">41×</span></div>
+                    <div class="bar-track"><div class="bar-fill bg-blue" style="width:68%"></div></div>
+                  </div>
+                  <div class="pulse-row">
+                    <div class="pulse-label"><span>Anirudh</span><span class="c-violet">26×</span></div>
+                    <div class="bar-track"><div class="bar-fill bg-violet" style="width:45%"></div></div>
+                  </div>
+                  <div class="pulse-row">
+                    <div class="pulse-label"><span>English Hits</span><span class="c-gold">17×</span></div>
+                    <div class="bar-track"><div class="bar-fill bg-gold" style="width:30%"></div></div>
+                  </div>
+                </div>
+                <p class="pulse-note">Personalizes your Home feed automatically as you play &amp; search.</p>
+              </div>
+
+              <!-- Floating Frosted Liquid-Glass Pill Dock -->
+              <div class="glass-dock" role="tablist" aria-label="App preview tabs">
+                <button class="dock-btn is-active" data-tab="player" role="tab" aria-selected="true">Player</button>
+                <button class="dock-btn" data-tab="lyrics" role="tab" aria-selected="false">Lyrics</button>
+                <button class="dock-btn" data-tab="pulse" role="tab" aria-selected="false">Pulse</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="stage-caption">Move cursor to tilt · Tap Play for ambient audio preview · Switch dock tabs</p>
+      </div>
+    </section>
+
+    <!-- Pure Editorial Feature Strip (Zero boxed card clutter) -->
+    <section class="features" id="features">
+      <div class="section-head">
+        <p class="eyebrow">ENGINEERED FOR LISTENERS</p>
+        <h2>Every detail tuned for clarity, speed, and zero friction.</h2>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-item">
+          <span class="feature-num">I</span>
+          <h3>Liquid Glass Core</h3>
+          <p>Native Jetpack Compose + real-time frosted blur dock, 3D-flip login, animated 6-digit email OTP, and instant Google account picker.</p>
+        </article>
+        <article class="feature-item">
+          <span class="feature-num">II</span>
+          <h3>Studio-Grade Audio</h3>
+          <p>Direct zero-key playback, USB DAC bit-perfect mixer routing, FFmpeg lossless decoding, multi-band equalizer, and offline vault caching.</p>
+        </article>
+        <article class="feature-item">
+          <span class="feature-num">III</span>
+          <h3>Listen Together</h3>
+          <p>Create 6-character synchronized jam rooms with friends using clean <code>music.loganathanm.in/invite/CODE</code> links and instant app handoff.</p>
+        </article>
+        <article class="feature-item">
+          <span class="feature-num">IV</span>
+          <h3>Adaptive Taste &amp; Pulse</h3>
+          <p>Tracks your favorite eras and artists locally to surface endless personalized shelves and render your Listening Pulse bar graph inside Library.</p>
+        </article>
+        <article class="feature-item">
+          <span class="feature-num">V</span>
+          <h3>Live Festival Doodles</h3>
+          <p>Pongal harvest sunbursts, New Year gold motifs, announcements, and optional version rollback delivered live without reinstalling.</p>
+        </article>
+        <article class="feature-item">
+          <span class="feature-num">VI</span>
+          <h3>Auto-Failover Pool</h3>
+          <p>5-slot backup endpoint and API key pool reports health alerts in real time so listening stays uninterrupted even under load.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Admin Companion Section -->
+    <section class="admin-section" id="admin">
+      <div class="admin-visual">
+        <img src="/assets/isaiml_admin_icon_square.png" alt="Isai ML Admin icon" class="admin-icon" />
+      </div>
+      <div class="admin-copy">
+        <p class="eyebrow gold">COMPANION COMMAND APP</p>
+        <h2>Isai ML Admin — private control in your pocket.</h2>
+        <p>
+          A separate gold-rimmed command APK locked strictly to 2 authorized Super Admin UIDs with fingerprint biometrics + SHA-256 PIN vault fallback. Push updates, upload Pongal/holiday doodles via Cloudinary, trigger maintenance notices, edit EmailJS Service ID live, monitor 5-slot API failover health, and customize per-user Replay Wrapped messages in real time.
+        </p>
+        <div class="admin-tags">
+          <span>2-UID Superadmin Lock</span>
+          <span>Biometric + PIN Vault</span>
+          <span>Cloudinary Media Push</span>
+          <span>Live API Alerts</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Deep-Link Tester -->
+    <section class="links-section" id="links">
+      <div class="section-head">
+        <p class="eyebrow">ANDROID APP LINKS</p>
+        <h2>Share any song or jam room — opens straight in Isai ML.</h2>
+      </div>
+      <div class="link-tester">
+        <input type="text" id="share-input" value="dQw4w9WgXcQ" placeholder="Enter video ID or 6-char party code" aria-label="Track ID or Party Code" />
+        <div class="link-buttons">
+          <button class="btn btn-primary" id="btn-test-song">Build Song Link</button>
+          <button class="btn btn-ghost" id="btn-test-party">Build Party Link</button>
+        </div>
+      </div>
+      <p class="generated-link" id="generated-link">
+        <a href="https://music.loganathanm.in/song/dQw4w9WgXcQ">https://music.loganathanm.in/song/dQw4w9WgXcQ</a>
+        <span>→ maps to <code>isaiml://song/dQw4w9WgXcQ</code></span>
+      </p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-brand">
+      <img src="/assets/isaiml_wordmark_darkmode.png" alt="Isai ML" class="footer-wordmark" />
+      <p>Built by Lokesh M (<a href="https://instagram.com/loki.uiux">@loki.uiux</a>) &amp; Loganathan · <a href="https://innovationhacks.in">Innovation Hacks</a> · <a href="tel:+917305157325">+91 73051 57325</a></p>
+    </div>
+    <p class="footer-note">
+      Verified App Links domain: <a href="https://music.loganathanm.in">music.loganathanm.in</a> · AssetLinks live at <code>/.well-known/assetlinks.json</code><br />
+      Based on open-source BitChord (GPL-3.0). Full modified source &amp; license maintained with the release package.
+    </p>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

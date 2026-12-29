@@ -1,0 +1,36 @@
+# Keystores, signing secrets & local SDK paths (NEVER commit!)
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+local.properties
+google-services.json
+*firebase-adminsdk*.json
+*.env
+.env.*
+
+# Build outputs & Gradle / IDE caches
+**/build/
+**/.gradle/
+**/.kotlin/
+**/.cxx/
+**/.idea/
+*.iml
+*.hprof
+*.log
+firebase-debug.log
+.DS_Store
+Thumbs.db
+
+# Compiled APK binaries (attach via GitHub Releases instead of bloating git history)
+APP/*.apk
+*.apk
+*.aab
+
+# Legacy / temporary folders
+MOBILE_APP/pulseml/
+REFERENCES/
+**/node_modules/
+**/.dart_tool/

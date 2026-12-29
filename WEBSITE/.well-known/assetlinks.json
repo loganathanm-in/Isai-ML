@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.innovationhacks.pulseml",
+      "sha256_cert_fingerprints": [
+        "90:B0:79:94:C6:D6:4D:2C:99:9A:D1:F9:F1:A3:F6:49:A0:58:A4:08:F0:35:1C:43:07:C9:49:6B:BA:A9:27:52"
+      ]
+    }
+  }
+]
