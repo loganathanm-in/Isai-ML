@@ -166,7 +166,7 @@ fun ConnectScreen(contentPadding: PaddingValues, modifier: Modifier = Modifier) 
 }
 
 /** The BitChord desktop app: its releases are on this page. */
-private const val PC_APP_URL = "https://github.com/lokeshloki65/IsaiML"
+private const val PC_APP_URL = "https://github.com/loganathanm-in/Isai-ML"
 
 @Composable
 private fun PairedRow(device: PairedDevice, addons: List<com.music.bitchord.connect.ConnectAddon>, subtitle: String) {

@@ -4543,32 +4543,7 @@ fun NowPlayingScreen(
                             // song using the device's Liked playlist, which needs no
                             // account. YouTube downloads keep their account identity.
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (signedIn || song.usesDeviceLikes(signedIn)) {
-                                    val liked = likeStatus == LikeStatus.LIKE
-                                    CircleGlyph(
-                                        icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
-                                        contentDescription = stringResource(
-                                            if (liked) Res.string.remove_from_liked else Res.string.like,
-                                        ),
-                                        onClick = onToggleLike,
-                                        active = liked,
-                                        haptic = if (liked) Haptic.ToggleOff else Haptic.ToggleOn,
-                                        showDisc = false,
-                                        iconSize = 25.dp,
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                }
-                                // While the lyrics are up the menu glyph becomes the share
-                                // entry: the same pick mode a long-press on a line opens,
-                                // only on phones where a card can actually be made. While
-                                // picking it is the way back out again — the bar below
-                                // already holds Share.
-                                // Only once the sleeve has fully collapsed: the moment it starts
-                                // coming back the glyph is the menu again.
-                                // And only while the half player under the lyrics is tucked
-                                // away: with it up, the screen is the player again and the
-                                // glyph is its menu. A pick in progress keeps its Close
-                                // whichever way the controls are.
+                                // Original Isai ML header order: overflow menu first, Favorite star on the outer thumb edge.
                                 val lyricsShareGlyphVisible = lyricsOpen && collapseDone && lyricsShareEnabled &&
                                     !lyrics.isNullOrEmpty() && (!lyricsControlsOpen || lyricPicker.picking)
                                 CircleGlyph(
@@ -4601,6 +4576,21 @@ fun NowPlayingScreen(
                                     showDisc = false,
                                     iconSize = 25.dp,
                                 )
+                                if (signedIn || song.usesDeviceLikes(signedIn)) {
+                                    Spacer(Modifier.width(8.dp))
+                                    val liked = likeStatus == LikeStatus.LIKE
+                                    CircleGlyph(
+                                        icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
+                                        contentDescription = stringResource(
+                                            if (liked) Res.string.remove_from_liked else Res.string.like,
+                                        ),
+                                        onClick = onToggleLike,
+                                        active = liked,
+                                        haptic = if (liked) Haptic.ToggleOff else Haptic.ToggleOn,
+                                        showDisc = false,
+                                        iconSize = 25.dp,
+                                    )
+                                }
                             }
                         }
 

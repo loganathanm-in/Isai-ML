@@ -110,18 +110,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource as kmpPainterResource
 
-private val IsaiBlue = Color(0xFF2563EB)
-private val IsaiCyan = Color(0xFF22D3EE)
-private val IsaiGlass = Color(0xFF0A1020)
+private val IsaiBlue = Color(0xFF0A84FF)
+private val IsaiCyan = Color(0xFF64D2FF)
+private val IsaiGlass = Color(0xFF0A0D14)
 private val IsaiText = Color(0xFFF8FAFC)
-private val IsaiMuted = Color(0xFF94A3B8)
-private val IsaiSuccess = Color(0xFF22C55E)
-private val IsaiErr = Color(0xFFF87171)
+private val IsaiMuted = Color(0xFF98A2B3)
+private val IsaiSuccess = Color(0xFF30D158)
+private val IsaiErr = Color(0xFFFF453A)
 
 private val IsaiMeshPalettes = listOf(
-    MeshPalette(listOf(Color(0xFF030712), Color(0xFF0C4A6E), Color(0xFF1D4ED8), Color(0xFF0F172A))),
-    MeshPalette(listOf(Color(0xFF060B18), Color(0xFF0284C7), Color(0xFF1E3A8A), Color(0xFF0B1120))),
-    MeshPalette(listOf(Color(0xFF040914), Color(0xFF0891B2), Color(0xFF2563EB), Color(0xFF090D16))),
+    MeshPalette(listOf(Color(0xFF050608), Color(0xFF0B1629), Color(0xFF141B2D), Color(0xFF07090F))),
+    MeshPalette(listOf(Color(0xFF06070B), Color(0xFF0A1D38), Color(0xFF121826), Color(0xFF050609))),
+    MeshPalette(listOf(Color(0xFF050608), Color(0xFF0E1B33), Color(0xFF151926), Color(0xFF06070A))),
 )
 
 /**

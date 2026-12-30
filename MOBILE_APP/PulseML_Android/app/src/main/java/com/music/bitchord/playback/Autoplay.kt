@@ -105,8 +105,26 @@ suspend fun loadAutoplayTracks(
     // A music video plays on with music videos, as YouTube Music does — unless
     // they would only be converted again, when the station's songs are the answer.
     val videos = seedSong.isVideo && seed == seedSong.videoId && !MusicOnlyPlayback.isActive()
-    val related = YtMusicRepository.radio(seed, preferVideo = videos).getOrElse { return Result.failure(it) }
-    val extra = QueueBuilder.extend(existing, related, limit, preferVideos = videos)
+    val rawRelated = YtMusicRepository.radio(seed, preferVideo = videos).getOrElse { return Result.failure(it) }
+    // Strict Language & Era Smart Radio Lock: Tamil stays Tamil (90s -> 90s), Telugu stays Telugu!
+    val strictRelated = com.music.bitchord.data.IsaiMLSmartRadio.filterAndRank(seedSong, rawRelated)
+    val candidates = strictRelated.toMutableList()
+    if (candidates.size < limit) {
+        val fallbackQueries = com.music.bitchord.data.IsaiMLSmartRadio.fallbackRadioQueries(seedSong)
+        for (q in fallbackQueries) {
+            if (candidates.size >= limit * 2) break
+            val extraHits = runCatching {
+                YtMusicRepository.search(q, SearchFilter.SONGS)
+                    .getOrNull()
+                    ?.filterIsInstance<SearchResult.Track>()
+                    ?.map { it.song }
+                    .orEmpty()
+            }.getOrDefault(emptyList())
+            val filtered = com.music.bitchord.data.IsaiMLSmartRadio.filterAndRank(seedSong, extraHits)
+            candidates += filtered
+        }
+    }
+    val extra = QueueBuilder.extend(existing, candidates.distinctBy { it.videoId }, limit, preferVideos = videos)
     if (extra.isEmpty()) return Result.success(emptyList())
 
     return Result.success(extra.map {

@@ -110,11 +110,12 @@ import java.util.Locale
 
 private val VOICE_QUICK_PROMPTS = listOf(
     "Tamil songs",
-    "Anirudh hits",
-    "AR Rahman melody",
-    "Relaxing vibes",
-    "Workout energy",
     "90s Tamil classics",
+    "Telugu hits",
+    "AR Rahman melody",
+    "Anirudh trending",
+    "Hindi chill",
+    "Workout energy",
 )
 
 private enum class VoiceCommandAction { PLAY, PAUSE, NEXT, PREVIOUS }
@@ -176,6 +177,7 @@ fun VoiceAssistantOverlay(
     }
     var speechAvailable by remember { mutableStateOf(SpeechRecognizer.isRecognitionAvailable(context)) }
     var isListening by remember { mutableStateOf(false) }
+    var voiceMode by remember { mutableStateOf("ask") } // ask | listen | sing
     var spokenText by remember { mutableStateOf("") }
     var typedInput by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf("Tap the mic and ask for any song") }
@@ -363,6 +365,8 @@ fun VoiceAssistantOverlay(
 
     LaunchedEffect(visible) {
         if (visible) {
+            IsaiMLVoiceChime.playActivate()
+            voiceMode = "ask"
             spokenText = ""
             typedInput = ""
             songs = emptyList()
@@ -396,8 +400,8 @@ fun VoiceAssistantOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(220)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { -it / 6 },
-        exit = fadeOut(tween(180)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 6 },
+        enter = fadeIn(tween(220)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it / 5 },
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 5 },
         modifier = modifier,
     ) {
         val infinite = rememberInfiniteTransition(label = "siriAura")
@@ -446,22 +450,21 @@ fun VoiceAssistantOverlay(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Floating Siri-inspired liquid glass panel anchored near top
+            // Floating Siri-inspired Liquid Glass panel rising cleanly above the bottom dock
             val cardShape = RoundedCornerShape(30.dp)
             Column(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
+                    .align(Alignment.BottomCenter)
                     .imePadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .padding(start = 14.dp, end = 14.dp, bottom = 92.dp)
                     .fillMaxWidth()
                     .clip(cardShape)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF0B0E17).copy(alpha = 0.95f),
-                                Color(0xFF101321).copy(alpha = 0.92f),
-                                Color(0xFF090B12).copy(alpha = 0.96f),
+                                Color(0xFF0A0F1D).copy(alpha = 0.88f),
+                                Color(0xFF0D1426).copy(alpha = 0.90f),
+                                Color(0xFF070A12).copy(alpha = 0.94f),
                             ),
                         ),
                     )
@@ -539,10 +542,49 @@ fun VoiceAssistantOverlay(
 
                 Spacer(Modifier.height(14.dp))
 
-                // Prominent live spoken text area (Siri top headline style)
+                // Prominent animated Siri orb + live transcript headline
                 val displayTranscript = spokenText.ifBlank {
-                    if (isListening) "Speak a song, artist, or mood…" else "Ask Isai to play any song."
+                    when (voiceMode) {
+                        "listen" -> if (isListening) "Listening to music around you…" else "Tap mic & play a song to match lyrics"
+                        "sing" -> if (isListening) "Sing or hum a few lyric lines…" else "Sing lyrics to find the exact track"
+                        else -> if (isListening) "Speak a song, artist, or mood…" else "Ask Isai to play any song."
+                    }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "ask" to "Voice Search",
+                        "listen" to "Listen & Find",
+                        "sing" to "Sing a Song",
+                    ).forEach { (id, label) ->
+                        val active = voiceMode == id
+                        Text(
+                            text = label,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) Color(0xFF040914) else Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) Color(0xFF64D2FF) else Color.White.copy(alpha = 0.09f),
+                                )
+                                .clickable {
+                                    voiceMode = id
+                                    spokenText = ""
+                                    statusText = when (id) {
+                                        "listen" -> "Hold near speaker — matching heard lyrics"
+                                        "sing" -> "Sing a memorable lyric line"
+                                        else -> "Speak a song, language, or mood"
+                                    }
+                                    if (hasAudioPermission) startListening()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = buildAnnotatedString {
                         val words = displayTranscript.split(" ")

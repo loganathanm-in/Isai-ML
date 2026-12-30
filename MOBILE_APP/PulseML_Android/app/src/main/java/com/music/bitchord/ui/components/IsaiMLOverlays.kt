@@ -260,49 +260,49 @@ fun IsaiMLMaintenanceOverlay(flags: RemoteFlagsState) {
     }
 }
 
-/** Distinctive Isai ML Bar-Graph Listening Pulse Card inside Library! */
+/**
+ * Minimal, theme-matched Library taste summary row (replaces the old boxed card).
+ * Blends directly into the native dark translucent Library surface.
+ */
 @Composable
 fun IsaiMLListeningPulseCard(onOpenReplay: () -> Unit) {
     val context = LocalContext.current
     val totalPlays = remember { IsaiMLTaste.totalPlays(context) }
-    val topArtists = remember { IsaiMLTaste.topArtists(context, 4) }
-    if (totalPlays == 0 && topArtists.isEmpty()) return
+    val topArtist = remember { IsaiMLTaste.topArtists(context, 1).firstOrNull()?.first }
+    if (totalPlays < 5 || topArtist.isNullOrBlank()) return
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF0B162C), Color(0xFF0F172A)),
-                ),
-            )
-            .border(1.dp, Color(0xFF22D3EE).copy(alpha = 0.30f), RoundedCornerShape(22.dp))
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(0.6.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
             .clickable(onClick = onOpenReplay)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Isai ML Listening Pulse", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Text("$totalPlays plays", color = Color(0xFF22D3EE), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        }
-        val maxC = (topArtists.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
-        val colors = listOf(Color(0xFF22D3EE), Color(0xFF3B82F6), Color(0xFF8B5CF6), Color(0xFFF5C96B))
-        topArtists.forEachIndexed { idx, (artist, count) ->
-            Column {
-                Row(Modifier.fillMaxWidth()) {
-                    Text(artist, color = Color(0xFFE2E8F0), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text("$count×", color = colors[idx % colors.size], fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.height(3.dp))
-                LinearProgressIndicator(
-                    progress = { (count.toFloat() / maxC.toFloat()).coerceIn(0.08f, 1f) },
-                    color = colors[idx % colors.size],
-                    trackColor = Color.White.copy(alpha = 0.08f),
-                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
-                )
-            }
+        Icon(
+            Icons.Rounded.AutoAwesome,
+            contentDescription = null,
+            tint = Color(0xFF0A84FF),
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Your Taste · $topArtist",
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.5.sp,
+                maxLines = 1,
+            )
+            Text(
+                "Radio locked to your vibe · $totalPlays recent listens",
+                color = Color.White.copy(alpha = 0.60f),
+                fontSize = 11.5.sp,
+                maxLines = 1,
+            )
         }
     }
 }

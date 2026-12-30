@@ -51,7 +51,7 @@ object AutomixModels {
      * disk they keep the plain names.
      */
     private const val RELEASE_URL =
-        "https://github.com/lokeshloki65/IsaiML/releases/latest/download/model_"
+        "https://github.com/loganathanm-in/Isai-ML/releases/latest/download/model_"
 
     val BEAT = Model(
         BeatTracker.MODEL_ASSET,

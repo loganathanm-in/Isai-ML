@@ -253,12 +253,19 @@ fun GlassNavBar(
                 currentOnTabSelected(index)
             }
             val icon = @Composable {
-                Icon(
-                    imageVector = tab.icon,
-                    contentDescription = tab.label,
-                    tint = tint,
-                    modifier = Modifier.size(TAB_ICON_SIZE),
-                )
+                if (tab.icon === com.music.bitchord.ui.icons.BitChordIcons.TabVoice) {
+                    IsaiMLSiriOrbIcon(
+                        active = isSelected,
+                        size = TAB_ICON_SIZE + 5.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = tint,
+                        modifier = Modifier.size(TAB_ICON_SIZE),
+                    )
+                }
             }
             val title = @Composable {
                 Text(

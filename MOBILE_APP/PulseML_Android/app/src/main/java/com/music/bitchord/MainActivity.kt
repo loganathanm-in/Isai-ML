@@ -142,6 +142,7 @@ import com.music.bitchord.ui.components.IsaiMLFestivalOverlay
 import com.music.bitchord.ui.components.IsaiMLListeningPulseCard
 import com.music.bitchord.ui.components.IsaiMLMaintenanceOverlay
 import com.music.bitchord.ui.components.IsaiMLRemoteTopBanner
+import com.music.bitchord.ui.components.IsaiMLSplashOverlay
 import com.music.bitchord.ui.components.VoiceAssistantOverlay
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.listentogether.JamInviteLink
@@ -640,7 +641,9 @@ private fun BitChordApp(
     val remoteFestival by IsaiMLCloudSync.festival.collectAsStateWithLifecycle()
     val remoteAnnouncement by IsaiMLCloudSync.announcement.collectAsStateWithLifecycle()
     val remoteFlags by IsaiMLCloudSync.flags.collectAsStateWithLifecycle()
+    val pulseUser by com.music.bitchord.auth.PulseMLAuthStore.currentUser.collectAsStateWithLifecycle()
     var adminUpdateDismissed by rememberSaveable { mutableStateOf(false) }
+    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
     // Top Picks turns over each hour; coming back to the app after a
     // turn-over is an open too.
     LaunchedEffect(appForeground) {
@@ -3736,7 +3739,7 @@ private fun BitChordApp(
                                     currentSong = player.song,
                                     isPlaying = player.isPlaying,
                                     title = stringResource(R.string.listen_now),
-                                    signedIn = signedIn,
+                                    signedIn = signedIn || pulseUser != null,
                                     onSignIn = { webSession = WebSessionMode.SIGN_IN },
                                     onItemClick = { item, shelfTitle ->
                                         val song = shelfSong(item)
@@ -3786,7 +3789,7 @@ private fun BitChordApp(
                                     artworkMotion = artworkMotion,
                                     replayYear = replayYearBadge,
                                     homeLayout = homeLayout,
-                                    onSantaCapTap = playChristmas,
+                                    onSantaCapTap = null,
                                     onTopPickLongPress = { pick ->
                                         pick.browseId?.let { browseId ->
                                             onShelfLongPress(
@@ -6049,6 +6052,12 @@ private fun BitChordApp(
             onResumePlayback = { controller?.play() },
             onNextTrack = { controller?.seekToNextMediaItem() },
             onPreviousTrack = { controller?.seekToPrevious() },
+        )
+
+        // ---- Branded Animated Isai ML Cold-Launch Intro ----
+        IsaiMLSplashOverlay(
+            visible = showLaunchSplash,
+            onFinished = { showLaunchSplash = false },
         )
 
         if (showLyricsSources) {

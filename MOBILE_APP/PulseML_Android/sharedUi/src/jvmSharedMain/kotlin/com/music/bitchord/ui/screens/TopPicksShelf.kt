@@ -994,25 +994,36 @@ private fun MoodArt(
     /** Drawn at rest — see [stillPhase] — and never asks for a frame. */
     still: Boolean = false,
 ) {
-    // Read only in the draw below, so a frame of the loop redraws this canvas
-    // and recomposes nothing.
-    val loop = if (still) null else loopPhase(style.periodMs)
-    val cache = remember(mood) { EmblemCache() }
-    Canvas(if (still) modifier else modifier.then(RetainedArt)) {
-        drawRect(style.background)
-        val w = size.width
-        val h = size.height
-        val f = if (square) {
-            val side = w * 0.70f
-            Frame(left = (w - side) / 2f, top = (h - side) / 2f, side = side)
-        } else {
-            // Most of the card's width, but never down into the caption: the
-            // emblem keeps to the card's top two thirds whatever its proportions.
-            val side = minOf(w * 0.84f, h * 0.62f)
-            Frame(left = (w - side) / 2f, top = h * 0.37f - side / 2f, side = side)
-        }
-        val stroke = cache.stroke((if (square) 2.dp else 2.5.dp).toPx())
-        drawEmblem(mood, f, loop?.value ?: mood.stillPhase(), style.stroke, stroke, cache)
+    // Real cinematic editorial photography for core moods — unique to Isai ML!
+    val photoRes = when (mood) {
+        TopPickMood.FEEL_GOOD, TopPickMood.MORNING, TopPickMood.SUMMERTIME, TopPickMood.OUTDOORS, TopPickMood.COMMUTING -> Res.drawable.mood_feel_good
+        TopPickMood.FEELING_BLUE, TopPickMood.ALONE_TIME -> Res.drawable.mood_feeling_blue
+        TopPickMood.LOVE, TopPickMood.HEARTBREAK -> Res.drawable.mood_love
+        TopPickMood.CHILL, TopPickMood.AFTER_HOURS, TopPickMood.EVENING, TopPickMood.HOME, TopPickMood.SLEEP -> Res.drawable.mood_chill
+        TopPickMood.ENERGY, TopPickMood.FITNESS, TopPickMood.MOTIVATION, TopPickMood.SPORTS -> Res.drawable.mood_energy
+        TopPickMood.FOCUS, TopPickMood.WORK, TopPickMood.GAMING, TopPickMood.EATING_COOKING -> Res.drawable.mood_focus
+        TopPickMood.PARTY, TopPickMood.SOCIAL, TopPickMood.WEEKEND, TopPickMood.HOLIDAY -> Res.drawable.mood_party
+        TopPickMood.RELAX, TopPickMood.WELLBEING -> Res.drawable.mood_relax
+    }
+    Box(modifier.background(style.background)) {
+        androidx.compose.foundation.Image(
+            painter = painterResource(photoRes),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Soft mood-tinted gradient wash keeps every tile crisp & caption legible.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to style.background.copy(alpha = if (square) 0.34f else 0.14f),
+                        0.55f to style.background.copy(alpha = if (square) 0.22f else 0.10f),
+                        1f to Color.Black.copy(alpha = if (square) 0.56f else 0.78f),
+                    ),
+                ),
+        )
     }
 }
 

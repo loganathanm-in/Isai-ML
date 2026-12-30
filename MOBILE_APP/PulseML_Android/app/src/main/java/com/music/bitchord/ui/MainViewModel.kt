@@ -2126,6 +2126,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * in flight, once the feed is exhausted, or before the first page has
      * loaded — [homeContinuation] covers all three by construction.
      */
+    private var homeEndlessIndex = 0
+    private var searchExpansionIndex = 0
+    private var lastExpandedSearchQuery = ""
+
     fun loadMoreHome() {
         val token = homeContinuation
         if (_homeLoadingMore.value) return
@@ -2147,28 +2151,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            // Taste-personalized endless shelf fallback when YouTube continuation runs dry
+            // Endless rotating language, era & mood shelves — keeps scrolling smoothly forever!
             if (!addedAny && identity == listenerKey()) {
                 val tasteQuery = IsaiMLTaste.topMoodQuery(getApplication())
-                if (!tasteQuery.isNullOrBlank() && homeSeenTitles.add("taste:${tasteQuery.lowercase(Locale.ROOT)}")) {
-                    val result = runCatching { YtMusicRepository.search(tasteQuery, SearchFilter.SONGS) }.getOrNull()
-                    val songs = result?.getOrNull()?.filterIsInstance<SearchResult.Track>()?.map { it.song }.orEmpty()
-                    if (songs.isNotEmpty()) {
-                        val existing = (_home.value as? UiState.Success)?.data ?: emptyList()
-                        val shelf = HomeShelf(
-                            title = "More for your taste · $tasteQuery",
-                            items = songs.take(12).map {
-                                ShelfItem(
-                                    title = it.title,
-                                    subtitle = it.artist,
-                                    thumbnailUrl = it.thumbnailUrl,
-                                    videoId = it.videoId,
-                                    browseId = null,
-                                )
-                            },
-                        )
-                        _home.value = UiState.Success(existing + shelf)
+                val lang = com.music.bitchord.data.IsaiMLSmartRadio.detectLanguage(tasteQuery.orEmpty())
+                val pool = com.music.bitchord.data.IsaiMLSmartRadio.homeShelfQueries(tasteQuery, lang)
+                var attempts = 0
+                while (!addedAny && attempts < 3) {
+                    val shelfQuery = pool[(homeEndlessIndex++) % pool.size]
+                    val titleKey = "endless:${shelfQuery.lowercase(Locale.ROOT)}"
+                    if (homeSeenTitles.add(titleKey)) {
+                        val result = runCatching { YtMusicRepository.search(shelfQuery, SearchFilter.SONGS) }.getOrNull()
+                        val songs = result?.getOrNull()?.filterIsInstance<SearchResult.Track>()?.map { it.song }.orEmpty()
+                        if (songs.isNotEmpty()) {
+                            val existing = (_home.value as? UiState.Success)?.data ?: emptyList()
+                            val shelf = HomeShelf(
+                                title = shelfQuery,
+                                items = songs.take(15).map {
+                                    ShelfItem(
+                                        title = it.title,
+                                        subtitle = it.artist,
+                                        thumbnailUrl = it.thumbnailUrl,
+                                        videoId = it.videoId,
+                                        browseId = null,
+                                    )
+                                },
+                            )
+                            _home.value = UiState.Success(existing + shelf)
+                            addedAny = true
+                        }
                     }
+                    attempts++
                 }
             }
             if (identity == listenerKey()) _homeLoadingMore.value = false
@@ -2705,20 +2718,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun loadMoreSearchResults() {
         val session = searchSession ?: return
-        val token = session.continuation ?: return
         if (_searchLoadingMore.value) return
+        val baseQuery = _query.value.trim()
+        if (lastExpandedSearchQuery != baseQuery) {
+            lastExpandedSearchQuery = baseQuery
+            searchExpansionIndex = 0
+        }
         _searchLoadingMore.value = true
         viewModelScope.launch {
-            val next = YtMusicRepository.searchContinuation(token, session.filter)
-            val stillCurrent = searchSession == session && session.requestId == newestRequestId.get()
-            if (stillCurrent) {
-                next.onSuccess { page ->
-                    val current = (_results.value as? UiState.Success)?.data.orEmpty()
-                    val merged = (current + page.rows).distinctBy(::searchResultKey)
-                    searchCache.put(session.key, SearchCacheEntry(merged, page.continuation))
-                    searchSession = session.copy(continuation = page.continuation)
-                    _results.value = UiState.Success(merged)
+            val token = session.continuation
+            var gotMore = false
+            if (token != null) {
+                val next = YtMusicRepository.searchContinuation(token, session.filter)
+                val stillCurrent = searchSession == session && session.requestId == newestRequestId.get()
+                if (stillCurrent) {
+                    next.onSuccess { page ->
+                        val current = (_results.value as? UiState.Success)?.data.orEmpty()
+                        val merged = (current + page.rows).distinctBy(::searchResultKey)
+                        if (merged.size > current.size) {
+                            gotMore = true
+                            searchCache.put(session.key, SearchCacheEntry(merged, page.continuation))
+                            searchSession = session.copy(continuation = page.continuation)
+                            _results.value = UiState.Success(merged)
+                        } else {
+                            searchSession = session.copy(continuation = null)
+                        }
+                    }
                 }
+            }
+            // YouTube-style endless search expansion (e.g. "Tamil songs" keeps scrolling forever!)
+            if (!gotMore && searchSession?.requestId == session.requestId) {
+                val expanded = com.music.bitchord.data.IsaiMLSmartRadio.expandSearchQuery(
+                    baseQuery,
+                    searchExpansionIndex++,
+                )
+                if (!expanded.isNullOrBlank()) {
+                    val extraPage = runCatching {
+                        YtMusicRepository.searchPage(expanded, session.filter, anonymous = false)
+                    }.getOrNull()
+                    if (searchSession?.requestId == session.requestId) {
+                        extraPage?.onSuccess { page ->
+                            val current = (_results.value as? UiState.Success)?.data.orEmpty()
+                            val merged = (current + page.rows).distinctBy(::searchResultKey)
+                            searchCache.put(session.key, SearchCacheEntry(merged, page.continuation))
+                            searchSession = session.copy(continuation = page.continuation)
+                            _results.value = UiState.Success(merged)
+                        }
+                    }
+                }
+            }
+            if (searchSession?.requestId == session.requestId) {
                 _searchLoadingMore.value = false
             }
         }

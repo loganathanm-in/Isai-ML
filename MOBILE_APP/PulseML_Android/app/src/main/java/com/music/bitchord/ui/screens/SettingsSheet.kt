@@ -3663,18 +3663,19 @@ internal fun SegmentedControl(
  * they stay on the main page, where they always were.
  */
 enum class SettingsCategory(@param:StringRes val title: Int) {
-    DOWNLOADS(R.string.downloads),
+    // Original Isai ML Settings order: Appearance & feel right at top!
+    APPEARANCE(R.string.appearance),
     PLAYBACK(R.string.playback),
     CONTENT_PREFERENCES(R.string.content_preferences),
-    APPEARANCE(R.string.appearance),
-    LOCK_SCREEN(R.string.lock_screen),
+    LANGUAGE(R.string.language),
     PERFORMANCE(R.string.performance),
+    DOWNLOADS(R.string.downloads),
     LOCAL_MUSIC(R.string.local_music),
+    YOUR_DATA(R.string.your_data),
+    LOCK_SCREEN(R.string.lock_screen),
     STORAGE(R.string.storage),
     NETWORK(R.string.network),
-    YOUR_DATA(R.string.your_data),
     MISCELLANEOUS(R.string.miscellaneous),
-    LANGUAGE(R.string.language),
     ;
 
     val icon: ImageVector

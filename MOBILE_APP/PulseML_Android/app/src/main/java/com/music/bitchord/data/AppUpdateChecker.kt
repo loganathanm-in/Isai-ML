@@ -78,12 +78,9 @@ object AppUpdateChecker {
     private var activeCall: Call? = null
 
     /**
-     * Where releases are published, from v1.12 on. Builds before v1.11.1 still
-     * ask the repo's old address, kushagrasinghx/BitChord, and reach these
-     * releases only through GitHub's redirect for a transferred repo, which
-     * lasts as long as no new repo takes that old name.
+     * Where Isai ML releases are published independently (zero upstream dependency).
      */
-    private const val RELEASE_REPO = "lokeshloki65/IsaiML"
+    private const val RELEASE_REPO = "loganathanm-in/Isai-ML"
 
     private fun releasesUrl(repo: String) = "https://api.github.com/repos/$repo/releases"
     private fun latestReleaseUrl(repo: String) = "${releasesUrl(repo)}/latest"
