@@ -7,33 +7,75 @@
 
   // 1. Live Deep-Link Routing (/song/<id>, /invite/<code>, /party/<code>)
   const path = window.location.pathname.replace(/^\/+|\/+$/g, "");
+  const params = new URLSearchParams(window.location.search);
+  const isFallbackVisit = params.get("install") === "1";
+  const isAndroid = /Android/i.test(navigator.userAgent || "");
   const banner = document.getElementById("deeplink-banner");
   const dlType = document.getElementById("deeplink-type");
   const dlMsg = document.getElementById("deeplink-msg");
   const dlOpenBtn = document.getElementById("deeplink-open-btn");
   const heroOpenBtn = document.getElementById("open-app-hero");
+  const APP_PACKAGE = "com.innovationhacks.pulseml";
   let deepTarget = "isaiml://open";
+  let androidIntentTarget = null;
 
-  if (path.startsWith("song/") && path.length > 5) {
-    const id = path.slice(5).split("/")[0];
-    deepTarget = "isaiml://song/" + encodeURIComponent(id);
-    dlType.textContent = "SHARED TRACK LINK";
-    dlMsg.textContent = "Opening track " + id + " inside Isai ML…";
+  const songParam = params.get("song");
+  const partyParam = params.get("party");
+
+  if ((path.startsWith("song/") && path.length > 5) || songParam) {
+    const id = songParam ? songParam : path.slice(5).split("/")[0];
+    const encodedId = encodeURIComponent(id);
+    const fallbackUrl = encodeURIComponent(
+      window.location.origin + "/?install=1&song=" + encodedId + "#download"
+    );
+    deepTarget = "isaiml://song/" + encodedId;
+    androidIntentTarget =
+      "intent://song/" +
+      encodedId +
+      "#Intent;scheme=isaiml;package=" +
+      APP_PACKAGE +
+      ";S.browser_fallback_url=" +
+      fallbackUrl +
+      ";end";
+    dlType.textContent = isFallbackVisit ? "INSTALL ISAI ML TO PLAY" : "SHARED TRACK LINK";
+    dlMsg.textContent = isFallbackVisit
+      ? "Isai ML isn’t installed on this phone yet. Download the APK below to play this song right away."
+      : "Opening track " + id + " inside Isai ML…";
     banner.hidden = false;
   } else if (
     (path.startsWith("invite/") && path.length > 7) ||
-    (path.startsWith("party/") && path.length > 6)
+    (path.startsWith("party/") && path.length > 6) ||
+    partyParam
   ) {
-    const seg = path.startsWith("invite/") ? path.slice(7) : path.slice(6);
+    const seg = partyParam
+      ? partyParam
+      : path.startsWith("invite/")
+      ? path.slice(7)
+      : path.slice(6);
     const code = seg.split("/")[0].toUpperCase();
-    deepTarget = "isaiml://party/" + encodeURIComponent(code);
-    dlType.textContent = "LISTEN TOGETHER INVITE";
-    dlMsg.textContent = "Joining party room #" + code + " in Isai ML…";
+    const encodedCode = encodeURIComponent(code);
+    const fallbackUrl = encodeURIComponent(
+      window.location.origin + "/?install=1&party=" + encodedCode + "#download"
+    );
+    deepTarget = "isaiml://party/" + encodedCode;
+    androidIntentTarget =
+      "intent://party/" +
+      encodedCode +
+      "#Intent;scheme=isaiml;package=" +
+      APP_PACKAGE +
+      ";S.browser_fallback_url=" +
+      fallbackUrl +
+      ";end";
+    dlType.textContent = isFallbackVisit ? "INSTALL ISAI ML TO JOIN" : "LISTEN TOGETHER INVITE";
+    dlMsg.textContent = isFallbackVisit
+      ? "Isai ML isn’t installed on this phone yet. Download the APK below to join party #" + code + "."
+      : "Joining party room #" + code + " in Isai ML…";
     banner.hidden = false;
   }
 
-  if (dlOpenBtn) dlOpenBtn.href = deepTarget;
-  if (heroOpenBtn) heroOpenBtn.href = deepTarget;
+  const resolvedOpenHref = isAndroid && androidIntentTarget ? androidIntentTarget : deepTarget;
+  if (dlOpenBtn) dlOpenBtn.href = resolvedOpenHref;
+  if (heroOpenBtn) heroOpenBtn.href = resolvedOpenHref;
 
   // Smart APK link: local preview uses ../APP/IsaiML.apk, hosted production uses /IsaiML.apk
   const apkBtn = document.getElementById("apk-download-btn");
@@ -41,10 +83,14 @@
     apkBtn.href = "/IsaiML.apk";
   }
 
-  if (deepTarget !== "isaiml://open") {
-    setTimeout(() => {
+  if (deepTarget !== "isaiml://open" && !isFallbackVisit) {
+    // Immediate launch via Android Intent URI (opens app directly if installed;
+    // falls back straight to ?install=1 download banner if not installed).
+    if (isAndroid && androidIntentTarget) {
+      window.location.replace(androidIntentTarget);
+    } else {
       window.location.href = deepTarget;
-    }, 450);
+    }
   }
 
   // 2. Smooth 3D Perspective Tilt on Phone Stage

@@ -120,10 +120,10 @@ object MusicLink {
         val scheme = uri.scheme?.lowercase().orEmpty()
         val host = uri.host?.lowercase()?.removePrefix("www.") ?: return null
         val segments = uri.pathSegments.orEmpty()
-        // Isai ML custom scheme: isaiml://song/<id> or isaiml://open
+        // Isai ML custom scheme: isaiml://song/<id>, isaiml://song?id=<id>, or isaiml://open
         if (scheme == "isaiml") {
             return when (host) {
-                "song" -> segments.firstOrNull()?.let(::track)
+                "song" -> (segments.firstOrNull() ?: uri.getQueryParameter("id"))?.let(::track)
                 "open" -> LinkRequest.Resume
                 else -> null
             }

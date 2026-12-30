@@ -643,7 +643,9 @@ private fun BitChordApp(
     val remoteFlags by IsaiMLCloudSync.flags.collectAsStateWithLifecycle()
     val pulseUser by com.music.bitchord.auth.PulseMLAuthStore.currentUser.collectAsStateWithLifecycle()
     var adminUpdateDismissed by rememberSaveable { mutableStateOf(false) }
-    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+    var showLaunchSplash by rememberSaveable {
+        mutableStateOf(MusicLink.pending.value == null && JamInviteLink.pending.value == null)
+    }
     // Top Picks turns over each hour; coming back to the app after a
     // turn-over is an open too.
     LaunchedEffect(appForeground) {
@@ -2226,6 +2228,7 @@ private fun BitChordApp(
                         song,
                         QueueSource(sharedLinkLabel, PlaybackSourceType.SHARED_LINK, song.videoId),
                     )
+                    showNowPlaying = true
                 }
             }
             is LinkRequest.Page -> {
@@ -3445,7 +3448,7 @@ private fun BitChordApp(
                                 )
                             } else if (pageRoute == AppRoute.ListenTogether) {
                                 ListenTogetherScreen(
-                                    signedIn = signedIn,
+                                    signedIn = signedIn || pulseUser != null,
                                     inviteCode = activeJamInviteCode,
                                     inviteServer = activeJamInviteServer,
                                     onInviteHandled = {
@@ -5953,96 +5956,131 @@ private fun BitChordApp(
             )
         }
 
-        // ---- Google sign-in (full screen WebView) ----
+        // ---- Google sign-in (Native Continue with Google -> fast WebView verification) ----
         webSession?.let { mode ->
-            BackHandler { webSession = null }
-            // Raised by "Use this channel", read by the browser as "take the
-            // session from the page as it now stands". A counter rather than a
-            // flag so a second tap, after a failed first one, is still a new
-            // request rather than a value that was already true.
-            var captureRequest by remember(mode) { mutableIntStateOf(0) }
-            var captureFailed by remember(mode) { mutableStateOf(false) }
-            var pageReady by remember(mode) { mutableStateOf(false) }
-            var confirmingProfile by remember(mode) { mutableStateOf(false) }
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { webSession = null }) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.close),
-                                tint = MaterialTheme.colorScheme.onBackground,
-                            )
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = when (mode) {
-                                    WebSessionMode.SIGN_IN -> stringResource(R.string.sign_in_youtube_music)
-                                    WebSessionMode.SWITCH_CHANNEL -> stringResource(R.string.choose_profile)
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            )
-                            if (pageReady) {
+            var showAccountChooser by remember(mode) { mutableStateOf(mode == WebSessionMode.SIGN_IN) }
+            var chosenEmail by remember(mode) { mutableStateOf<String?>(null) }
+            var freshGoogleLogin by remember(mode) { mutableStateOf(false) }
+            BackHandler {
+                if (mode == WebSessionMode.SIGN_IN && !showAccountChooser) {
+                    showAccountChooser = true
+                } else {
+                    webSession = null
+                }
+            }
+            if (mode == WebSessionMode.SIGN_IN && showAccountChooser) {
+                com.music.bitchord.auth.GoogleSignInChooser(
+                    isaiEmailHint = pulseUser?.email,
+                    onEmailChosen = { email, fresh ->
+                        chosenEmail = email
+                        freshGoogleLogin = fresh
+                        showAccountChooser = false
+                    },
+                    onAddAnotherAccount = {
+                        chosenEmail = null
+                        freshGoogleLogin = true
+                        showAccountChooser = false
+                    },
+                    onClose = { webSession = null },
+                )
+            } else {
+                // Raised by "Use this channel", read by the browser as "take the
+                // session from the page as it now stands". A counter rather than a
+                // flag so a second tap, after a failed first one, is still a new
+                // request rather than a value that was already true.
+                var captureRequest by remember(mode, chosenEmail, freshGoogleLogin) { mutableIntStateOf(0) }
+                var captureFailed by remember(mode, chosenEmail, freshGoogleLogin) { mutableStateOf(false) }
+                var pageReady by remember(mode, chosenEmail, freshGoogleLogin) { mutableStateOf(false) }
+                var confirmingProfile by remember(mode, chosenEmail, freshGoogleLogin) { mutableStateOf(false) }
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = {
+                                if (mode == WebSessionMode.SIGN_IN) showAccountChooser = true else webSession = null
+                            }) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.close),
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = if (captureFailed) {
-                                         stringResource(R.string.profile_unavailable)
-                                     } else {
-                                         stringResource(R.string.switch_profile_hint)
+                                    text = when (mode) {
+                                        WebSessionMode.SIGN_IN -> stringResource(R.string.sign_in_youtube_music)
+                                        WebSessionMode.SWITCH_CHANNEL -> stringResource(R.string.choose_profile)
                                     },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
                                 )
-                            }
-                        }
-                        if (pageReady) {
-                            TextButton(onClick = {
-                                captureFailed = false
-                                confirmingProfile = true
-                                captureRequest++
-                            }, enabled = !confirmingProfile) {
-                                Text(
-                                    if (confirmingProfile) stringResource(R.string.checking)
-                                    else stringResource(R.string.use_this_profile),
-                                )
-                            }
-                        }
-                    }
-                    val isaiEmailHint = com.music.bitchord.auth.PulseMLAuthStore.currentUser.collectAsStateWithLifecycle().value?.email
-                    YtMusicLoginScreen(
-                        mode = mode,
-                        emailHint = if (mode == WebSessionMode.SIGN_IN) isaiEmailHint else null,
-                        initialCookie = if (mode == WebSessionMode.SWITCH_CHANNEL) {
-                            googleAccounts.firstOrNull { it.accountId == activeAccountId }?.cookie
-                        } else null,
-                        captureRequest = captureRequest,
-                        onPageReady = { pageReady = it },
-                        onCaptureUnavailable = {
-                            confirmingProfile = false
-                            captureFailed = true
-                        },
-                        onCaptured = { session ->
-                            viewModel.onWebSession(session, mode) { accepted ->
-                                confirmingProfile = false
-                                if (accepted) {
-                                    webSession = null
-                                    if (mode == WebSessionMode.SIGN_IN) {
-                                        navigator.clear()
-                                        selectedTab = TAB_LIBRARY
-                                    }
-                                } else {
-                                    captureFailed = true
+                                if (pageReady) {
+                                    Text(
+                                        text = if (captureFailed) {
+                                             stringResource(R.string.profile_unavailable)
+                                         } else {
+                                             stringResource(R.string.switch_profile_hint)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                    )
+                                } else if (!chosenEmail.isNullOrBlank() && mode == WebSessionMode.SIGN_IN) {
+                                    Text(
+                                        text = chosenEmail.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
                                 }
                             }
-                        },
-                    )
+                            if (pageReady) {
+                                TextButton(onClick = {
+                                    captureFailed = false
+                                    confirmingProfile = true
+                                    captureRequest++
+                                }, enabled = !confirmingProfile) {
+                                    Text(
+                                        if (confirmingProfile) stringResource(R.string.checking)
+                                        else stringResource(R.string.use_this_profile),
+                                    )
+                                }
+                            }
+                        }
+                        YtMusicLoginScreen(
+                            mode = mode,
+                            emailHint = if (mode == WebSessionMode.SIGN_IN) chosenEmail else null,
+                            preferFreshAccount = mode == WebSessionMode.SIGN_IN && freshGoogleLogin,
+                            initialCookie = if (mode == WebSessionMode.SWITCH_CHANNEL) {
+                                googleAccounts.firstOrNull { it.accountId == activeAccountId }?.cookie
+                            } else null,
+                            captureRequest = captureRequest,
+                            onPageReady = { pageReady = it },
+                            onCaptureUnavailable = {
+                                confirmingProfile = false
+                                captureFailed = true
+                            },
+                            onCaptured = { session ->
+                                viewModel.onWebSession(session, mode) { accepted ->
+                                    confirmingProfile = false
+                                    if (accepted) {
+                                        webSession = null
+                                        if (mode == WebSessionMode.SIGN_IN) {
+                                            navigator.clear()
+                                            selectedTab = TAB_LIBRARY
+                                        }
+                                    } else {
+                                        captureFailed = true
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

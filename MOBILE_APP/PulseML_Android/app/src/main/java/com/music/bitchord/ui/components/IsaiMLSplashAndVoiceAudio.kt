@@ -46,7 +46,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.music.bitchord.R
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.StrokeCap
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.cos
@@ -252,114 +256,230 @@ fun IsaiMLSiriOrbIcon(
 }
 
 /**
- * Cinematic cold-launch splash intro matching the red/pink 3D note + wordmark:
- * expanding sonic pulse rings, soft bouncing note arrival, gliding wordmark reveal,
- * and smooth scale-out transition into Home.
+ * Silky-smooth 60/120fps cold-launch intro inspired by the Lottie orbital
+ * loader (spinning layered bezier sweep ribbons around a gently breathing
+ * core emblem), branded with the Isai ML note mark + wordmark.
+ *
+ * All motion runs in parallel on GPU `graphicsLayer` transforms with cached
+ * brushes/strokes (`drawWithCache`) — zero per-frame allocations, zero lag.
  */
 @Composable
 fun IsaiMLSplashOverlay(
     visible: Boolean,
     onFinished: () -> Unit,
 ) {
-    val noteScale = remember { Animatable(0.42f) }
-    val noteAlpha = remember { Animatable(0f) }
-    val noteOffsetY = remember { Animatable(28f) }
-    val ringProgress = remember { Animatable(0f) }
-    val wordAlpha = remember { Animatable(0f) }
-    val wordOffsetY = remember { Animatable(22f) }
-    val exitScale = remember { Animatable(1f) }
+    val progress = remember { Animatable(0f) }
+    val orbScale = remember { Animatable(0.55f) }
+    val logoAlpha = remember { Animatable(0f) }
+    val wordProgress = remember { Animatable(0f) }
+    val exitProgress = remember { Animatable(0f) }
 
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect
-        noteAlpha.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
-        noteOffsetY.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow))
-        noteScale.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessLow))
-        ringProgress.animateTo(1f, tween(680, easing = FastOutSlowInEasing))
-        wordAlpha.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
-        wordOffsetY.animateTo(0f, tween(360, easing = FastOutSlowInEasing))
-        delay(540)
-        exitScale.animateTo(1.06f, tween(320, easing = FastOutSlowInEasing))
+        coroutineScope {
+            // 1. Orbital ribbon sweep matching the Lottie bezier phase (0 -> 1 over ~1.05s)
+            launch {
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+                )
+            }
+            // 2. Central sphere breathing pop-in (smooth spring, no stutter)
+            launch {
+                logoAlpha.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+            }
+            launch {
+                orbScale.animateTo(
+                    targetValue = 1.0f,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+                )
+            }
+            // 3. Wordmark glides in smoothly while ribbons finish converging
+            launch {
+                delay(240)
+                wordProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                )
+            }
+        }
+        // Brief brand rest, then silky GPU fade + subtle zoom-out into Home
+        delay(220)
+        exitProgress.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
         onFinished()
     }
 
     AnimatedVisibility(
         visible = visible,
-        exit = fadeOut(tween(380, easing = FastOutSlowInEasing)),
+        exit = fadeOut(tween(durationMillis = 240, easing = FastOutSlowInEasing)),
     ) {
+        // Static backdrop drawn once (never recomputed during animation frames).
+        val bgBrush = remember {
+            Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF3A091B),
+                    Color(0xFF100409),
+                    Color(0xFF030104),
+                ),
+                radius = 1250f,
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = exitScale.value
-                    scaleY = exitScale.value
+                    val e = exitProgress.value
+                    alpha = 1f - e
+                    val s = 1f + e * 0.06f
+                    scaleX = s
+                    scaleY = s
                 }
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF470C22),
-                            Color(0xFF14050C),
-                            Color(0xFF030205),
-                        ),
-                        radius = 1280f,
-                    ),
-                ),
+                .background(bgBrush),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(210.dp)) {
-                        val p = ringProgress.value
-                        // Two expanding harmonic ripple rings behind the note
-                        for (i in 0..1) {
-                            val rp = ((p - i * 0.24f) / 0.76f).coerceIn(0f, 1f)
-                            if (rp > 0f && rp < 1f) {
-                                drawCircle(
-                                    color = Color(0xFFFF4070).copy(alpha = (1f - rp) * 0.42f),
-                                    radius = size.minDimension * (0.20f + rp * 0.34f),
-                                    style = Stroke(width = (1.6.dp).toPx()),
-                                )
+                Box(
+                    modifier = Modifier.size(176.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Orbital Lottie-style 4-ribbon loader (cached brushes + GPU rotation)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val p = progress.value
+                                // Matches the Lottie 0 -> 810 deg decelerating spin, scaled cleanly
+                                rotationZ = p * 540f
+                                val breathe = 1f - 0.12f * sin(p * PI.toFloat() * 2f).coerceAtLeast(0f)
+                                scaleX = 0.78f + p * 0.22f * breathe
+                                scaleY = 0.78f + p * 0.22f * breathe
+                                alpha = (1f - (p - 0.78f).coerceAtLeast(0f) / 0.22f).coerceIn(0f, 1f)
                             }
-                        }
-                        // Warm luminous brand glow halo
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFFFF2D62).copy(alpha = noteAlpha.value * 0.50f),
-                                    Color(0xFFFF7598).copy(alpha = noteAlpha.value * 0.16f),
-                                    Color.Transparent,
-                                ),
+                            .drawWithCache {
+                                val strokePx = 7.5.dp.toPx()
+                                val thinStrokePx = 5.dp.toPx()
+                                val pad = strokePx * 1.4f
+                                val arcSize = androidx.compose.ui.geometry.Size(
+                                    size.width - pad * 2f,
+                                    size.height - pad * 2f,
+                                )
+                                val innerPad = strokePx * 2.9f
+                                val innerSize = androidx.compose.ui.geometry.Size(
+                                    size.width - innerPad * 2f,
+                                    size.height - innerPad * 2f,
+                                )
+                                val topLeft = Offset(pad, pad)
+                                val innerTopLeft = Offset(innerPad, innerPad)
+                                val outerStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                val innerStroke = Stroke(width = thinStrokePx, cap = StrokeCap.Round)
+                                val haloBrush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFFFF2D62).copy(alpha = 0.36f),
+                                        Color(0xFFFF7598).copy(alpha = 0.10f),
+                                        Color.Transparent,
+                                    ),
+                                )
+                                onDrawBehind {
+                                    val p = progress.value
+                                    val sweep = 48f + sin(p * PI.toFloat()) * 115f
+                                    drawCircle(brush = haloBrush)
+                                    // Deep velvet trail ribbon
+                                    drawArc(
+                                        color = Color(0xFF7B0E32),
+                                        startAngle = 210f,
+                                        sweepAngle = sweep * 0.95f,
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = outerStroke,
+                                    )
+                                    // Signature vivid pink/red primary ribbon
+                                    drawArc(
+                                        color = Color(0xFFFF2D62),
+                                        startAngle = 15f,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = outerStroke,
+                                    )
+                                    // Luminous blush highlight ribbon
+                                    drawArc(
+                                        color = Color(0xFFFF85A8),
+                                        startAngle = 118f,
+                                        sweepAngle = sweep * 0.72f,
+                                        useCenter = false,
+                                        topLeft = innerTopLeft,
+                                        size = innerSize,
+                                        style = innerStroke,
+                                    )
+                                    // Crisp white gleam accent ribbon (from Lottie Layer 4/9)
+                                    drawArc(
+                                        color = Color.White.copy(alpha = 0.92f),
+                                        startAngle = 300f,
+                                        sweepAngle = sweep * 0.42f,
+                                        useCenter = false,
+                                        topLeft = innerTopLeft,
+                                        size = innerSize,
+                                        style = innerStroke,
+                                    )
+                                }
+                            },
+                    )
+
+                    // Center pulsing glass sphere housing the Isai ML note mark
+                    val sphereBrush = remember {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF56102A),
+                                Color(0xFF210612),
+                                Color(0xFF100309),
                             ),
                         )
                     }
-                    Image(
-                        painter = painterResource(R.drawable.isaiml_note_mark),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
+                    Box(
                         modifier = Modifier
-                            .size(104.dp)
+                            .size(106.dp)
                             .graphicsLayer {
-                                scaleX = noteScale.value
-                                scaleY = noteScale.value
-                                alpha = noteAlpha.value
-                                translationY = noteOffsetY.value
-                            },
-                    )
+                                val breathe = 1f - 0.06f * sin(progress.value * PI.toFloat() * 2f)
+                                val s = orbScale.value * breathe
+                                scaleX = s
+                                scaleY = s
+                                alpha = logoAlpha.value
+                            }
+                            .background(
+                                brush = sphereBrush,
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.isaiml_note_mark),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(72.dp),
+                        )
+                    }
                 }
+
                 Spacer(Modifier.height(14.dp))
+
                 Image(
                     painter = painterResource(R.drawable.isaiml_wordmark),
                     contentDescription = "Isai ML",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .width(204.dp)
+                        .width(196.dp)
                         .graphicsLayer {
-                            alpha = wordAlpha.value
-                            translationY = wordOffsetY.value
-                            scaleX = 0.94f + wordAlpha.value * 0.06f
-                            scaleY = 0.94f + wordAlpha.value * 0.06f
+                            val w = wordProgress.value
+                            alpha = w
+                            translationY = (1f - w) * 20f
+                            val s = 0.94f + w * 0.06f
+                            scaleX = s
+                            scaleY = s
                         },
                 )
             }

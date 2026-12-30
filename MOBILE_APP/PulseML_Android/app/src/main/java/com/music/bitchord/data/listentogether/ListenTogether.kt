@@ -8,6 +8,7 @@ import android.net.Network
 import com.music.bitchord.BitChordApplication
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.auth.EncryptedPrefs
+import com.music.bitchord.auth.PulseMLAuthStore
 import com.music.bitchord.data.Http
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.settings.AppSettings
@@ -53,9 +54,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -606,6 +612,10 @@ object ListenTogether {
     }
 
     suspend fun probeHealthWithLatency(serverUrl: String, timeoutMs: Long): ProbeResult {
+        if (isStaticDefaultHost(serverUrl)) {
+            val latency = withContext(Dispatchers.IO) { FirestorePartyEngine.probeLatencyMs() }
+            return ProbeResult(isOnline = latency != null, latencyMs = latency ?: 0L)
+        }
         val raw = resolveHttpBase(serverUrl)
         if (raw.isBlank()) return ProbeResult(isOnline = false, latencyMs = 0L)
         val start = clock.nowMs()
@@ -694,6 +704,31 @@ object ListenTogether {
     @Volatile
     private var session: DefaultClientWebSocketSession? = null
     private var socketJob: Job? = null
+
+    // Live Firebase Spark Firestore party mode (used automatically for the
+    // built-in static domain music.loganathanm.in or any host returning 404).
+    @Volatile
+    private var firestoreMode: Boolean = false
+    private var firestorePollJob: Job? = null
+    @Volatile
+    private var firestoreSeq: Long = 1L
+    @Volatile
+    private var firestoreQueueSeq: Long = 1L
+    @Volatile
+    private var firestoreLastUpdatedRaw: String = ""
+    @Volatile
+    private var firestoreLastQueueSig: String = ""
+    @Volatile
+    private var firestoreLocalTracks: List<PartyTrack> = emptyList()
+
+    private fun isStaticDefaultHost(serverUrl: String): Boolean {
+        val clean = normalizeServerBase(serverUrl).lowercase()
+        if (clean.isBlank()) return true
+        val host = runCatching {
+            URI(if (clean.contains("://")) clean else "https://$clean").host?.lowercase()
+        }.getOrNull()
+        return host == "music.loganathanm.in"
+    }
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -813,7 +848,13 @@ object ListenTogether {
      * Opens the socket for a membership that was restored from storage.
      */
     fun ensureConnected() {
-        if (_state.value.code == null || token == null) return
+        if (_state.value.code == null) return
+        if (firestoreMode) {
+            if (firestorePollJob?.isActive == true) return
+            connectFirestore()
+            return
+        }
+        if (token == null) return
         if (socketJob?.isActive == true) return
         connect()
     }
@@ -822,6 +863,10 @@ object ListenTogether {
 
     suspend fun createParty(nickname: String = nickname(), maxMembers: Int = 5): Result<String> = switchMutex.withLock {
         val primary = effectiveIdleServerBase()
+        if (isStaticDefaultHost(primary)) {
+            return@withLock runCatching { doCreateViaFirestore(nickname, maxMembers) }
+                .onFailure { _state.update { s -> s.copy(error = it.displayMessage()) } }
+        }
         val primaryNormalized = resolveHttpBase(primary)
         val attempt = runCatching {
             doCreateOnServer(primaryNormalized, nickname, maxMembers)
@@ -832,6 +877,14 @@ object ListenTogether {
         }
 
         val failure = attempt.exceptionOrNull() ?: return@withLock Result.failure(IllegalStateException("Unknown create failure"))
+
+        // If the configured party server lacks /api/parties (HTTP 404), transparently
+        // host the room on Isai ML's live Firebase Spark Firestore backend.
+        if (failure is PartyException && failure.statusCode == 404) {
+            Log.w(TAG, "party server returned 404; switching to live Firestore sync")
+            return@withLock runCatching { doCreateViaFirestore(nickname, maxMembers) }
+                .onFailure { _state.update { s -> s.copy(error = it.displayMessage()) } }
+        }
 
         if (normalizeServerBase(primary) != defaultServer && isEligibleForFallback(failure)) {
             Log.w(TAG, "createParty failed on custom server, falling back to default: ${redact(failure.message)}")
@@ -851,6 +904,89 @@ object ListenTogether {
         Result.failure(failure)
     }
 
+    private suspend fun doCreateViaFirestore(nickname: String, maxMembers: Int): String =
+        withContext(Dispatchers.IO) {
+            val who = identity(nickname, defaultServer)
+                ?: throw PartyException("not_signed_in", "Sign in to listen together.")
+            val sentAt = clock.nowMs()
+            val created = FirestorePartyEngine.createParty(who.name, maxMembers)
+            val receivedAt = clock.nowMs()
+            withContext(NonCancellable) {
+                socketJob?.cancel()
+                socketJob = null
+                session = null
+                firestoreMode = true
+                firestoreSeq = 1L
+                firestoreQueueSeq = 1L
+                firestoreLastUpdatedRaw = created.updatedAtRaw
+                firestoreLastQueueSig = ""
+                firestoreLocalTracks = emptyList()
+                activePartyServerBase = defaultServer
+                token = created.uid
+                clock.reset()
+                if (created.serverMs > 0L) clock.record(sentAt, created.serverMs, receivedAt)
+                _state.value = State(
+                    code = created.code,
+                    you = created.you,
+                    members = created.snapshot.members,
+                    maxMembers = created.snapshot.maxMembers,
+                    hostOnlyControl = false,
+                    playback = created.snapshot.playback,
+                    queue = created.snapshot.queue,
+                    connection = Connection.LIVE,
+                    clockSynced = clock.synced,
+                    roundTripMs = clock.roundTripMs,
+                )
+                recordActivity(PartyActivity("created", who.name, receivedAt, created.code))
+            }
+            connectFirestore()
+            created.code
+        }
+
+    private suspend fun doJoinViaFirestore(code: String, nickname: String): String =
+        withContext(Dispatchers.IO) {
+            val who = identity(nickname, defaultServer)
+                ?: throw PartyException("not_signed_in", "Sign in to listen together.")
+            val cleaned = code.filter { it.isLetterOrDigit() }.uppercase()
+            if (cleaned.length != CODE_LENGTH) {
+                throw PartyException("bad_code", "A party code is six letters or digits.")
+            }
+            refuseIfRecentlyKicked(cleaned)
+            val sentAt = clock.nowMs()
+            val joined = FirestorePartyEngine.joinParty(cleaned, who.name)
+            val receivedAt = clock.nowMs()
+            withContext(NonCancellable) {
+                socketJob?.cancel()
+                socketJob = null
+                session = null
+                firestoreMode = true
+                firestoreSeq = 1L
+                firestoreQueueSeq = 1L
+                firestoreLastUpdatedRaw = joined.updatedAtRaw
+                firestoreLastQueueSig = joined.snapshot.queue.items.joinToString(",") { it.videoId }
+                firestoreLocalTracks = joined.snapshot.queue.items
+                activePartyServerBase = defaultServer
+                token = joined.uid
+                clock.reset()
+                if (joined.serverMs > 0L) clock.record(sentAt, joined.serverMs, receivedAt)
+                _state.value = State(
+                    code = joined.code,
+                    you = joined.you,
+                    members = joined.snapshot.members,
+                    maxMembers = joined.snapshot.maxMembers,
+                    hostOnlyControl = joined.snapshot.hostOnlyControl,
+                    playback = joined.snapshot.playback,
+                    queue = joined.snapshot.queue,
+                    connection = Connection.LIVE,
+                    clockSynced = clock.synced,
+                    roundTripMs = clock.roundTripMs,
+                )
+                recordActivity(PartyActivity("joined", who.name, receivedAt, joined.code))
+            }
+            connectFirestore()
+            joined.code
+        }
+
     private suspend fun doCreateOnServer(serverBase: String, nickname: String, maxMembers: Int): String {
         val who = identity(nickname, serverBase) ?: throw PartyException("not_signed_in", "Sign in to listen together.")
         if (serverBase.isBlank()) throw PartyException("no_server", "Set the party server address first.")
@@ -863,6 +999,9 @@ object ListenTogether {
         )
 
         withContext(NonCancellable) {
+            firestoreMode = false
+            firestorePollJob?.cancel()
+            firestorePollJob = null
             activePartyServerBase = serverBase
             token = membership.token
             prefs.edit().putString(KEY_CODE, membership.code).apply()
@@ -895,12 +1034,24 @@ object ListenTogether {
      * that are intentionally not part of this API.
      */
     suspend fun joinParty(code: String, nickname: String = nickname()): Result<String> = switchMutex.withLock {
-        val targetServer = resolveHttpBase(effectiveIdleServerBase())
-        runCatching {
-            doJoinOnServer(targetServer, code, nickname)
-        }.onFailure { failure ->
-            Log.w(TAG, "could not enter a party: ${redact(failure.message)}")
-            _state.update { it.copy(error = failure.displayMessage()) }
+        val targetServer = effectiveIdleServerBase()
+        if (isStaticDefaultHost(targetServer)) {
+            return@withLock runCatching { doJoinViaFirestore(code, nickname) }
+                .onFailure { failure ->
+                    Log.w(TAG, "could not enter Firestore party: ${redact(failure.message)}")
+                    _state.update { it.copy(error = failure.displayMessage()) }
+                }
+        }
+        val targetBase = resolveHttpBase(targetServer)
+        val attempt = runCatching { doJoinOnServer(targetBase, code, nickname) }
+        val failure = attempt.exceptionOrNull()
+        if (failure is PartyException && failure.statusCode == 404) {
+            return@withLock runCatching { doJoinViaFirestore(code, nickname) }
+                .onFailure { _state.update { s -> s.copy(error = it.displayMessage()) } }
+        }
+        attempt.onFailure {
+            Log.w(TAG, "could not enter a party: ${redact(it.message)}")
+            _state.update { s -> s.copy(error = it.displayMessage()) }
         }
     }
 
@@ -1014,6 +1165,62 @@ object ListenTogether {
             val oldServerBase = activePartyServerBase ?: resolveHttpBase(_customServer.value)
             val oldCode = _state.value.code
             val oldToken = token
+            val oldWasFirestore = firestoreMode
+            val oldIsHost = _state.value.you?.isHost == true
+
+            if (isStaticDefaultHost(normTarget)) {
+                val joined = runCatching {
+                    val sentAt = clock.nowMs()
+                    val res = FirestorePartyEngine.joinParty(cleanedTargetCode, who.name)
+                    res to (sentAt to clock.nowMs())
+                }.getOrElse { failure ->
+                    val msg = failure.displayMessage()
+                    return@withContext if (oldCode != null) {
+                        SwitchPartyResult.TargetFailedRecovered(oldCode, msg)
+                    } else {
+                        SwitchPartyResult.TargetFailedNoParty(msg)
+                    }
+                }
+                val (res, times) = joined
+                withContext(NonCancellable) {
+                    if (!oldCode.isNullOrBlank() && !oldCode.equals(res.code, ignoreCase = true)) {
+                        if (oldWasFirestore) {
+                            scope.launch { FirestorePartyEngine.leaveParty(oldCode, oldIsHost) }
+                        } else if (!oldToken.isNullOrBlank()) {
+                            releaseStaleSlotOnServer(oldServerBase, oldCode, oldToken)
+                        }
+                    }
+                    socketJob?.cancel()
+                    socketJob = null
+                    session = null
+                    firestorePollJob?.cancel()
+                    firestorePollJob = null
+                    firestoreMode = true
+                    firestoreSeq = 1L
+                    firestoreQueueSeq = 1L
+                    firestoreLastUpdatedRaw = res.updatedAtRaw
+                    firestoreLastQueueSig = res.snapshot.queue.items.joinToString(",") { it.videoId }
+                    firestoreLocalTracks = res.snapshot.queue.items
+                    activePartyServerBase = defaultServer
+                    token = res.uid
+                    clock.reset()
+                    if (res.serverMs > 0L) clock.record(times.first, res.serverMs, times.second)
+                    _state.value = State(
+                        code = res.code,
+                        you = res.you,
+                        members = res.snapshot.members,
+                        maxMembers = res.snapshot.maxMembers,
+                        hostOnlyControl = res.snapshot.hostOnlyControl,
+                        playback = res.snapshot.playback,
+                        queue = res.snapshot.queue,
+                        connection = Connection.LIVE,
+                        clockSynced = clock.synced,
+                        roundTripMs = clock.roundTripMs,
+                    )
+                }
+                connectFirestore()
+                return@withContext SwitchPartyResult.Success(res.code)
+            }
 
             // Step 1: Join Target First while old party stays connected & playing
             val targetJoinResult = runCatching {
@@ -1082,18 +1289,30 @@ object ListenTogether {
         withContext(Dispatchers.IO) {
             val code = _state.value.code
             val held = token
+            val wasFirestore = firestoreMode
+            val wasHost = _state.value.you?.isHost == true
             val currentServer = activePartyServerBase ?: resolveHttpBase(effectiveIdleServerBase())
             socketJob?.cancel()
             socketJob = null
             session = null
+            firestorePollJob?.cancel()
+            firestorePollJob = null
+            firestoreMode = false
+            firestoreLastUpdatedRaw = ""
+            firestoreLastQueueSig = ""
+            firestoreLocalTracks = emptyList()
             clock.reset()
             token = null
             activePartyServerBase = null
             prefs.edit().remove(KEY_CODE).apply()
             writeStoredToken(null)
             _state.value = State()
-            if (code != null && held != null) {
-                releaseStaleSlotOnServer(currentServer, code, held)
+            if (code != null) {
+                if (wasFirestore) {
+                    scope.launch { FirestorePartyEngine.leaveParty(code, wasHost) }
+                } else if (held != null) {
+                    releaseStaleSlotOnServer(currentServer, code, held)
+                }
             }
         }
     }
@@ -1160,7 +1379,238 @@ object ListenTogether {
             put("action", action)
             body()
         }
+        if (firestoreMode) {
+            dispatchFirestoreControl(action, frame)
+            return
+        }
         send(frame)
+    }
+
+    private fun connectFirestore() {
+        firestorePollJob?.cancel()
+        firestorePollJob = scope.launch {
+            while (currentScopeActive()) {
+                val code = _state.value.code ?: return@launch
+                if (!firestoreMode) return@launch
+                try {
+                    val sentAt = clock.nowMs()
+                    val nextSeq = firestoreSeq + 1L
+                    val nextQSeq = firestoreQueueSeq + 1L
+                    val res = FirestorePartyEngine.fetchSnapshot(code, seq = nextSeq, queueSeq = nextQSeq)
+                    val receivedAt = clock.nowMs()
+                    if (res.serverMs > 0L) clock.record(sentAt, res.serverMs, receivedAt)
+                    val myUid = FirestorePartyEngine.currentUid()
+                    val stillIn = myUid.isBlank() || res.snapshot.members.any { it.memberId == myUid }
+                    if (!stillIn) {
+                        recordKick(code)
+                        scope.launch { leaveParty() }
+                        return@launch
+                    }
+                    val queueSig = res.snapshot.queue.items.joinToString(",") { it.videoId }
+                    val playbackChanged = res.updatedAtRaw != firestoreLastUpdatedRaw
+                    val queueChanged = queueSig != firestoreLastQueueSig
+                    if (playbackChanged) {
+                        firestoreSeq = nextSeq
+                        firestoreLastUpdatedRaw = res.updatedAtRaw
+                    }
+                    if (queueChanged) {
+                        firestoreQueueSeq = nextQSeq
+                        firestoreLastQueueSig = queueSig
+                        firestoreLocalTracks = res.snapshot.queue.items
+                    }
+                    _state.update { cur ->
+                        val updatedPlayback = if (playbackChanged) {
+                            res.snapshot.playback.copy(seq = firestoreSeq, queueSeq = firestoreQueueSeq)
+                        } else {
+                            cur.playback.copy(queueSeq = firestoreQueueSeq)
+                        }
+                        val updatedQueue = if (queueChanged) {
+                            res.snapshot.queue.copy(seq = firestoreQueueSeq)
+                        } else {
+                            cur.queue
+                        }
+                        val updatedYou = res.snapshot.members.firstOrNull { it.memberId == myUid } ?: cur.you
+                        cur.copy(
+                            you = updatedYou,
+                            members = res.snapshot.members,
+                            maxMembers = res.snapshot.maxMembers,
+                            hostOnlyControl = res.snapshot.hostOnlyControl,
+                            playback = updatedPlayback,
+                            queue = updatedQueue,
+                            connection = Connection.LIVE,
+                            clockSynced = clock.synced,
+                            roundTripMs = clock.roundTripMs,
+                            error = null,
+                        )
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: PartyException) {
+                    if (e.code == "no_such_party" || e.code == "party_ended") {
+                        _state.update { it.copy(error = e.message) }
+                        scope.launch { leaveParty() }
+                        return@launch
+                    }
+                    _state.update { it.copy(connection = Connection.CONNECTING) }
+                } catch (e: Exception) {
+                    Log.w(TAG, "firestore poll error: ${redact(e.message)}")
+                    _state.update { it.copy(connection = Connection.CONNECTING) }
+                }
+                delay(1_500L)
+            }
+        }
+    }
+
+    private fun dispatchFirestoreControl(action: String, frame: JsonObject) {
+        val code = _state.value.code ?: return
+        scope.launch {
+            runCatching {
+                val cur = _state.value
+                val sentAt = clock.nowMs()
+                var commitMs: Long? = null
+                when (action) {
+                    "play" -> {
+                        val pos = frame["positionMs"]?.jsonPrimitive?.longOrNull ?: partyPositionMs() ?: cur.playback.positionMs
+                        commitMs = FirestorePartyEngine.patchPlayback(code, isPlaying = true, positionMs = pos)
+                        if (commitMs != null) {
+                            val seq = ++firestoreSeq
+                            val receivedAt = clock.nowMs()
+                            clock.record(sentAt, commitMs, receivedAt)
+                            _state.update { it.copy(playback = it.playback.copy(seq = seq, isPlaying = true, positionMs = pos, anchorMs = commitMs, effectivePositionMs = pos, updatedAtMs = commitMs), clockSynced = clock.synced, roundTripMs = clock.roundTripMs) }
+                        }
+                    }
+                    "pause" -> {
+                        val pos = frame["positionMs"]?.jsonPrimitive?.longOrNull ?: partyPositionMs() ?: cur.playback.positionMs
+                        commitMs = FirestorePartyEngine.patchPlayback(code, isPlaying = false, positionMs = pos)
+                        if (commitMs != null) {
+                            val seq = ++firestoreSeq
+                            val receivedAt = clock.nowMs()
+                            clock.record(sentAt, commitMs, receivedAt)
+                            _state.update { it.copy(playback = it.playback.copy(seq = seq, isPlaying = false, positionMs = pos, anchorMs = commitMs, effectivePositionMs = pos, updatedAtMs = commitMs), clockSynced = clock.synced, roundTripMs = clock.roundTripMs) }
+                        }
+                    }
+                    "seek" -> {
+                        val pos = frame["positionMs"]?.jsonPrimitive?.longOrNull ?: return@runCatching
+                        commitMs = FirestorePartyEngine.patchPlayback(code, isPlaying = cur.playback.isPlaying, positionMs = pos)
+                        if (commitMs != null) {
+                            val seq = ++firestoreSeq
+                            val receivedAt = clock.nowMs()
+                            clock.record(sentAt, commitMs, receivedAt)
+                            _state.update { it.copy(playback = it.playback.copy(seq = seq, positionMs = pos, anchorMs = commitMs, effectivePositionMs = pos, updatedAtMs = commitMs), clockSynced = clock.synced, roundTripMs = clock.roundTripMs) }
+                        }
+                    }
+                    "setTrack" -> {
+                        val trackEl = frame["track"] ?: return@runCatching
+                        val track = json.decodeFromJsonElement(PartyTrack.serializer(), trackEl)
+                        val pos = frame["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L
+                        val playing = frame["isPlaying"]?.jsonPrimitive?.booleanOrNull ?: true
+                        commitMs = FirestorePartyEngine.patchPlayback(code, isPlaying = playing, positionMs = pos, track = track, includeTrack = true)
+                        if (commitMs != null) {
+                            val seq = ++firestoreSeq
+                            val receivedAt = clock.nowMs()
+                            clock.record(sentAt, commitMs, receivedAt)
+                            val idx = firestoreLocalTracks.indexOfFirst { it.videoId == track.videoId }
+                            _state.update { it.copy(playback = it.playback.copy(seq = seq, track = track, queueIndex = idx, isPlaying = playing, positionMs = pos, anchorMs = commitMs, effectivePositionMs = pos, updatedAtMs = commitMs), clockSynced = clock.synced, roundTripMs = clock.roundTripMs) }
+                            recordActivity(PartyActivity("track", cur.you?.displayName ?: "You", receivedAt, track.title))
+                        }
+                    }
+                    "setQueue" -> {
+                        val qEl = frame["queue"] ?: return@runCatching
+                        val tracks = json.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(PartyTrack.serializer()), qEl)
+                        val idx = frame["queueIndex"]?.jsonPrimitive?.intOrNull ?: 0
+                        firestoreLocalTracks = tracks
+                        commitMs = FirestorePartyEngine.patchQueue(code, tracks)
+                        if (commitMs != null) {
+                            val qSeq = ++firestoreQueueSeq
+                            firestoreLastQueueSig = tracks.take(10).joinToString(",") { it.videoId }
+                            val receivedAt = clock.nowMs()
+                            clock.record(sentAt, commitMs, receivedAt)
+                            _state.update { it.copy(queue = PartyQueue(seq = qSeq, index = idx, items = tracks.take(10)), playback = it.playback.copy(queueSeq = qSeq, queueLength = tracks.take(10).size, queueIndex = idx)) }
+                        }
+                    }
+                    "queueAdd" -> {
+                        val tEl = frame["tracks"] ?: return@runCatching
+                        val fresh = json.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(PartyTrack.serializer()), tEl)
+                        val playNext = frame["playNext"]?.jsonPrimitive?.booleanOrNull ?: false
+                        val curIdx = cur.playback.track?.let { tr -> firestoreLocalTracks.indexOfFirst { it.videoId == tr.videoId } } ?: -1
+                        val next = firestoreLocalTracks.toMutableList()
+                        if (playNext && curIdx >= 0) next.addAll((curIdx + 1).coerceAtMost(next.size), fresh) else next.addAll(fresh)
+                        firestoreLocalTracks = next
+                        commitMs = FirestorePartyEngine.patchQueue(code, next)
+                        if (commitMs != null) {
+                            val qSeq = ++firestoreQueueSeq
+                            firestoreLastQueueSig = next.take(10).joinToString(",") { it.videoId }
+                            _state.update { it.copy(queue = it.queue.copy(seq = qSeq, items = next.take(10)), playback = it.playback.copy(queueSeq = qSeq, queueLength = next.take(10).size)) }
+                        }
+                    }
+                    "queueRemove" -> {
+                        val vid = frame["videoId"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
+                        val next = firestoreLocalTracks.filterNot { it.videoId == vid }
+                        firestoreLocalTracks = next
+                        commitMs = FirestorePartyEngine.patchQueue(code, next)
+                        if (commitMs != null) {
+                            val qSeq = ++firestoreQueueSeq
+                            firestoreLastQueueSig = next.take(10).joinToString(",") { it.videoId }
+                            _state.update { it.copy(queue = it.queue.copy(seq = qSeq, items = next.take(10)), playback = it.playback.copy(queueSeq = qSeq, queueLength = next.take(10).size)) }
+                        }
+                    }
+                    "queueClear" -> {
+                        firestoreLocalTracks = emptyList()
+                        commitMs = FirestorePartyEngine.patchQueue(code, emptyList())
+                        if (commitMs != null) {
+                            val qSeq = ++firestoreQueueSeq
+                            firestoreLastQueueSig = ""
+                            _state.update { it.copy(queue = PartyQueue(seq = qSeq, index = -1, items = emptyList()), playback = it.playback.copy(queueSeq = qSeq, queueLength = 0, queueIndex = -1)) }
+                        }
+                    }
+                    "queueMove" -> {
+                        val from = frame["fromIndex"]?.jsonPrimitive?.intOrNull ?: return@runCatching
+                        val to = frame["toIndex"]?.jsonPrimitive?.intOrNull ?: return@runCatching
+                        val next = firestoreLocalTracks.toMutableList()
+                        if (from in next.indices && to in next.indices) {
+                            next.add(to, next.removeAt(from))
+                            firestoreLocalTracks = next
+                            commitMs = FirestorePartyEngine.patchQueue(code, next)
+                            if (commitMs != null) {
+                                val qSeq = ++firestoreQueueSeq
+                                firestoreLastQueueSig = next.take(10).joinToString(",") { it.videoId }
+                                _state.update { it.copy(queue = it.queue.copy(seq = qSeq, items = next.take(10)), playback = it.playback.copy(queueSeq = qSeq)) }
+                            }
+                        }
+                    }
+                    "next", "previous" -> {
+                        val list = firestoreLocalTracks
+                        if (list.isEmpty()) return@runCatching
+                        val curIdx = cur.playback.track?.let { tr -> list.indexOfFirst { it.videoId == tr.videoId } } ?: 0
+                        val targetIdx = if (action == "next") (curIdx + 1).coerceAtMost(list.lastIndex) else (curIdx - 1).coerceAtLeast(0)
+                        val track = list[targetIdx]
+                        commitMs = FirestorePartyEngine.patchPlayback(code, isPlaying = true, positionMs = 0L, track = track, includeTrack = true)
+                        if (commitMs != null) {
+                            val seq = ++firestoreSeq
+                            _state.update { it.copy(playback = it.playback.copy(seq = seq, track = track, queueIndex = targetIdx, isPlaying = true, positionMs = 0L, anchorMs = commitMs, effectivePositionMs = 0L, updatedAtMs = commitMs)) }
+                        }
+                    }
+                    "setMaxMembers" -> {
+                        val max = frame["maxMembers"]?.jsonPrimitive?.intOrNull ?: return@runCatching
+                        commitMs = FirestorePartyEngine.patchHostFlag(code, maxMembers = max)
+                        if (commitMs != null) _state.update { it.copy(maxMembers = max.coerceIn(2, 10)) }
+                    }
+                    "setHostOnlyControl" -> {
+                        val enabled = frame["enabled"]?.jsonPrimitive?.booleanOrNull ?: return@runCatching
+                        commitMs = FirestorePartyEngine.patchHostFlag(code, hostOnlyControl = enabled)
+                        if (commitMs != null) _state.update { it.copy(hostOnlyControl = enabled) }
+                    }
+                    "kick" -> {
+                        val targetId = frame["memberId"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
+                        if (FirestorePartyEngine.kickMember(code, targetId)) {
+                            _state.update { it.copy(members = it.members.filterNot { m -> m.memberId == targetId }) }
+                        }
+                    }
+                }
+            }.onFailure {
+                Log.w(TAG, "firestore control '$action' failed: ${redact(it.message)}")
+            }
+        }
     }
 
     private fun send(frame: JsonObject) {
@@ -1504,28 +1954,41 @@ object ListenTogether {
         nickname: String = nickname(),
         serverBase: String = activePartyServerBase ?: resolveHttpBase(effectiveIdleServerBase()),
     ): Identity? {
-        val store = BitChordApplication.authStore
-        if (!store.isSignedIn) return null
-        val account = store.activeSession ?: return null
-        val profile = account.profiles.firstOrNull { it.profileId == account.activeProfileId }
-            ?: account.profiles.firstOrNull()
-        val name = nickname.trim().takeIf { it.isNotBlank() }
-            ?: profile?.name?.takeIf { it.isNotBlank() }
-            ?: account.name.takeIf { it.isNotBlank() }
-            ?: account.email.substringBefore('@').takeIf { it.isNotBlank() }
-            ?: return null
-        // Fail closed when secure pseudonym storage is unavailable. Never fall
-        // back to a raw account/device identifier or a plaintext key.
         val secret = pseudonymSecret() ?: return null
+        val store = BitChordApplication.authStore
+        if (store.isSignedIn) {
+            val account = store.activeSession
+            if (account != null) {
+                val profile = account.profiles.firstOrNull { it.profileId == account.activeProfileId }
+                    ?: account.profiles.firstOrNull()
+                val name = nickname.trim().takeIf { it.isNotBlank() }
+                    ?: profile?.name?.takeIf { it.isNotBlank() }
+                    ?: account.name.takeIf { it.isNotBlank() }
+                    ?: account.email.substringBefore('@').takeIf { it.isNotBlank() }
+                    ?: "Listener"
+                return Identity(
+                    userId = PartyPseudonyms.derive(
+                        secret,
+                        serverBase,
+                        "user:${account.accountId}:${profile?.profileId.orEmpty()}",
+                    ),
+                    deviceId = PartyPseudonyms.derive(secret, serverBase, "device:${deviceId()}"),
+                    name = name,
+                    avatar = profile?.avatar?.takeIf { it.startsWith("http") },
+                )
+            }
+        }
+        // Fallback: allow listeners signed in via Isai ML ID to create/join parties too.
+        val isaiUser = PulseMLAuthStore.currentUser.value ?: return null
+        val fallbackName = nickname.trim().takeIf { it.isNotBlank() }
+            ?: isaiUser.name.takeIf { it.isNotBlank() }
+            ?: isaiUser.email.substringBefore('@').takeIf { it.isNotBlank() }
+            ?: "Listener"
         return Identity(
-            userId = PartyPseudonyms.derive(
-                secret,
-                serverBase,
-                "user:${account.accountId}:${profile?.profileId.orEmpty()}",
-            ),
+            userId = PartyPseudonyms.derive(secret, serverBase, "isai:${isaiUser.uid}"),
             deviceId = PartyPseudonyms.derive(secret, serverBase, "device:${deviceId()}"),
-            name = name,
-            avatar = profile?.avatar?.takeIf { it.startsWith("http") },
+            name = fallbackName,
+            avatar = null,
         )
     }
 
@@ -1668,25 +2131,21 @@ object ListenTogether {
         }
         return runCatching {
             refuseIfRecentlyKicked(cleaned)
-            val base = resolveHttpBase(server ?: effectiveIdleServerBase())
+            val targetRaw = server ?: effectiveIdleServerBase()
+            if (isStaticDefaultHost(targetRaw)) {
+                return@runCatching withContext(Dispatchers.IO) { FirestorePartyEngine.previewParty(cleaned) }
+            }
+            val base = resolveHttpBase(targetRaw)
             if (base.isBlank()) throw PartyException("no_server", "Set the party server address first.")
             val response = http.get("$base/api/parties/$cleaned/preview")
             if (!response.status.isSuccess()) {
                 val problem = response.toPartyException()
-                // A server that predates this endpoint is not the same answer
-                // as a code that does not exist, and the two arrive as the same
-                // status. What tells them apart is the body: the handler's own
-                // 404 is JSON with a code in it, while a route the router has
-                // never heard of is answered by the router, in plain text, so
-                // nothing parses and the code falls back to the status.
-                //
-                // Worth the paragraph because the invite in somebody's hand may
-                // point at any server at all — an older deploy, or a copy they
-                // run themselves — and a party that cannot be *looked at* is a
-                // party that cannot be joined. Without a face to show, the
-                // confirmation is still a confirmation.
                 if (problem.statusCode == 404 && problem.code == "http_404") {
-                    return@runCatching PartyPreview(code = cleaned)
+                    // Try Firestore first in case this room is hosted there.
+                    val fsPreview = runCatching {
+                        withContext(Dispatchers.IO) { FirestorePartyEngine.previewParty(cleaned) }
+                    }.getOrNull()
+                    return@runCatching fsPreview ?: PartyPreview(code = cleaned)
                 }
                 throw problem
             }

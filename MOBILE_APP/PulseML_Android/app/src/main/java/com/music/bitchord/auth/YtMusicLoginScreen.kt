@@ -2,17 +2,27 @@ package com.music.bitchord.auth
 
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.music.bitchord.data.DebugLog as Log
 import kotlinx.serialization.json.Json
@@ -27,7 +37,12 @@ private const val MUSIC_ORIGIN = "https://music.youtube.com"
 private const val LOGIN_URL =
     "https://accounts.google.com/ServiceLogin" +
         "?ltmpl=music&service=youtube&prompt=select_account" +
-    "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+        "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+
+private const val ACCOUNT_CHOOSER_URL =
+    "https://accounts.google.com/AccountChooser" +
+        "?ltmpl=music&service=youtube" +
+        "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
 
 private const val TAG = "BitChord"
 
@@ -58,8 +73,10 @@ private const val TAG = "BitChord"
 @Composable
 fun YtMusicLoginScreen(
     mode: WebSessionMode,
-    /** Optional email hint carried over from Isai ML ID to prefill Google sign-in. */
+    /** Optional email hint picked from the device's Google Account Picker or Isai ML ID. */
     emailHint: String? = null,
+    /** Clear cached Google cookies only when explicitly adding/switching to a fresh account. */
+    preferFreshAccount: Boolean = false,
     /** Cookie snapshot to install before opening an existing account's channel picker. */
     initialCookie: String? = null,
     onCaptured: (CapturedSession) -> Unit,
@@ -77,6 +94,7 @@ fun YtMusicLoginScreen(
     configureWebView: (WebView) -> Unit = {},
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var loadProgress by remember { mutableIntStateOf(0) }
     val currentOnCaptured by rememberUpdatedState(onCaptured)
     val currentOnUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentOnPageReady by rememberUpdatedState(onPageReady)
@@ -88,47 +106,79 @@ fun YtMusicLoginScreen(
         else captureFrom(view, currentOnCaptured, currentOnUnavailable)
     }
 
-    AndroidView(
-        modifier = modifier.fillMaxSize(),
-        factory = { context ->
-            if (mode == WebSessionMode.SIGN_IN) {
-                BrowserSession.clearGoogleCookies()
-            } else initialCookie?.let(BrowserSession::installGoogleCookies)
-            WebView(context).apply {
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
                 if (mode == WebSessionMode.SIGN_IN) {
-                    clearCache(true)
-                    clearHistory()
-                    clearFormData()
-                }
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                webChromeClient = QuietWebChromeClient()
-                configureWebView(this)
-
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        // Reaching the Music origin only enables confirmation.
-                        // A multi-channel login can still be waiting for the
-                        // listener to choose an identity on this very page.
-                        // Capturing automatically here is the race that used to
-                        // create a fake "Personal" profile and close too soon.
-                        currentOnPageReady(url?.startsWith(MUSIC_ORIGIN) == true)
+                    if (preferFreshAccount) {
+                        BrowserSession.clearGoogleCookies()
                     }
-                }
-
-                webView = this
-                val signInUrl = if (mode == WebSessionMode.SIGN_IN) {
-                    val cleanHint = emailHint?.trim().orEmpty()
-                    if (cleanHint.isNotBlank()) {
-                        LOGIN_URL + "&Email=" + java.net.URLEncoder.encode(cleanHint, "UTF-8")
-                    } else LOGIN_URL
                 } else {
-                    "$MUSIC_ORIGIN/"
+                    initialCookie?.let(BrowserSession::installGoogleCookies)
                 }
-                loadUrl(signInUrl)
-            }
-        },
-    )
+                WebView(context).apply {
+                    if (mode == WebSessionMode.SIGN_IN && preferFreshAccount) {
+                        clearCache(true)
+                        clearHistory()
+                        clearFormData()
+                    }
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    @Suppress("DEPRECATION")
+                    settings.databaseEnabled = true
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    val currentWebView = this
+                    CookieManager.getInstance().apply {
+                        setAcceptCookie(true)
+                        setAcceptThirdPartyCookies(currentWebView, true)
+                    }
+                    webChromeClient = object : QuietWebChromeClient() {
+                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                            loadProgress = newProgress.coerceIn(0, 100)
+                        }
+                    }
+                    configureWebView(this)
+
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            loadProgress = 100
+                            // Reaching the Music origin only enables confirmation.
+                            // A multi-channel login can still be waiting for the
+                            // listener to choose an identity on this very page.
+                            currentOnPageReady(url?.startsWith(MUSIC_ORIGIN) == true)
+                        }
+                    }
+
+                    webView = this
+                    val signInUrl = if (mode == WebSessionMode.SIGN_IN) {
+                        val cleanHint = emailHint?.trim().orEmpty()
+                        if (cleanHint.isNotBlank()) {
+                            ACCOUNT_CHOOSER_URL + "&Email=" + java.net.URLEncoder.encode(cleanHint, "UTF-8")
+                        } else if (preferFreshAccount) {
+                            LOGIN_URL
+                        } else {
+                            ACCOUNT_CHOOSER_URL
+                        }
+                    } else {
+                        "$MUSIC_ORIGIN/"
+                    }
+                    loadUrl(signInUrl)
+                }
+            },
+        )
+        if (loadProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { loadProgress / 100f },
+                color = Color(0xFFFF375F),
+                trackColor = Color.White.copy(alpha = 0.08f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .align(Alignment.TopCenter),
+            )
+        }
+    }
 }
 
 /**
