@@ -737,47 +737,49 @@ internal fun TransportRow(
 /** ThinSlider's fixed touch target at the volume bar's size: 10dp + 22dp. */
 internal val VOLUME_ROW_HEIGHT = 32.dp
 
-/** The volume bar between its two speaker glyphs. */
+/** Original Isai ML frosted capsule volume bar with live numeric percentage indicator. */
 @Composable
 internal fun VolumeRow(
-    /**
-     * Read inside the row, so the level's tween recomposes the row alone rather
-     * than the whole player around it.
-     */
     value: () -> Float,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
     val chrome = LocalPlayerChrome.current
+    val level = value()
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(percent = 50))
+            .background(Color.White.copy(alpha = 0.08f))
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             Icons.AutoMirrored.Rounded.VolumeDown,
             contentDescription = null,
-            tint = if (chrome) brightRowInk() else chromeWhite(0.5f),
-            modifier = Modifier.size(20.dp).brightRowChrome(chrome),
+            tint = if (chrome) brightRowInk() else chromeWhite(0.6f),
+            modifier = Modifier.size(18.dp).brightRowChrome(chrome),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         val ink = sliderInk()
         ThinSlider(
-            value = value(),
+            value = level,
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
-            idleHeight = 6.dp,
-            activeHeight = 10.dp,
+            idleHeight = 7.dp,
+            activeHeight = 11.dp,
             modifier = Modifier.weight(1f),
             vibrant = ink != null,
-            activeColor = ink?.active ?: Color.White.copy(alpha = 0.92f),
-            inactiveColor = ink?.inactive ?: Color.White.copy(alpha = 0.26f),
+            activeColor = ink?.active ?: Color(0xFFFF375F),
+            inactiveColor = ink?.inactive ?: Color.White.copy(alpha = 0.22f),
         )
-        Spacer(Modifier.width(10.dp))
-        Icon(
-            Icons.AutoMirrored.Rounded.VolumeUp,
-            contentDescription = null,
-            tint = if (chrome) brightRowInk() else chromeWhite(0.5f),
-            modifier = Modifier.size(20.dp).brightRowChrome(chrome),
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "${(level * 100f).toInt()}%",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+            color = if (chrome) brightRowInk() else chromeWhite(0.75f),
+            modifier = Modifier.width(34.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
         )
     }
 }

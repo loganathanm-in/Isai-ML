@@ -259,59 +259,8 @@ fun SongActionsMenu(
             )
         }
 
-        // Leads the list whenever it's available: which recording is playing
-        // is the one question that has to be answered before any of the rows
-        // below mean anything — there is no point rating, queueing or
-        // downloading the wrong version of a song.
-        //
-        // The two are never both present — one is offered for a track playing
-        // a substituted copy, the other for a track held on YouTube's own —
-        // and between them they are the whole of the choice, which is why they
-        // sit in the same group.
-        if (onRollbackToOriginal != null || onUpgradeQuality != null || onToggleAudioVersion != null) {
-            if (startsGroup()) IosMenuSeparator()
-            (onRollbackToOriginal ?: onUpgradeQuality)?.let {
-                ActionRow(
-                    icon = if (onRollbackToOriginal != null) SfIcons.Revert else SfIcons.Upgrade,
-                    label = stringResource(
-                        if (onRollbackToOriginal != null) {
-                            R.string.revert_to_original
-                        } else {
-                            R.string.upgrade_quality
-                        },
-                    ),
-                    accent = palette.accent,
-                    enabled = onRollbackToOriginal != null || !upgradeQualityInProgress,
-                    onClick = it,
-                )
-            }
-            // Which recording, not which quality — a different question from
-            // the row above, so it sits right under it rather than merged
-            // into it.
-            onToggleAudioVersion?.let {
-                ActionRow(
-                    icon = if (isAudioVersion) SfIcons.Video else SfIcons.MusicNote,
-                    label = stringResource(
-                        when {
-                            audioVersionMissing && isAudioVersion -> R.string.no_video_version
-                            audioVersionMissing -> R.string.no_audio_version
-                            isAudioVersion -> R.string.convert_to_video
-                            else -> R.string.convert_to_audio
-                        },
-                    ),
-                    accent = palette.accent,
-                    enabled = !audioVersionMissing,
-                    onClick = it,
-                )
-            }
-        }
-
-        // The account's rows, or for a device-like song the offline
-        // player's own pair: a heart that files the track under this device's
-        // Liked playlist, and the device's playlists. [likeStatus] is that
-        // playlist's answer there, not YouTube's, and neither needs an account.
-        // Remove stands without an account too: a playlist imported onto
-        // this device is the user's to edit while signed out.
+        // Fresh Isai ML order: playlists first, playback queue & download next,
+        // then quality/video cut controls.
         if (canRate || onRemoveFromPlaylist != null) {
             if (startsGroup()) IosMenuSeparator()
             if (canRate) {
@@ -332,9 +281,6 @@ fun SongActionsMenu(
             }
         }
 
-        // Where the track goes next, and what is kept of it. The file rows
-        // ride in this group rather than one of their own because for a
-        // device file they can all be absent, and a group may not be empty.
         if (startsGroup()) IosMenuSeparator()
         ActionRow(
             icon = SfIcons.Radio,
@@ -366,6 +312,41 @@ fun SongActionsMenu(
             )
         }
         WebDavUploadRow(song, palette, song.localUri != null, onUploadToWebDav)
+
+        if (onRollbackToOriginal != null || onUpgradeQuality != null || onToggleAudioVersion != null) {
+            if (startsGroup()) IosMenuSeparator()
+            (onRollbackToOriginal ?: onUpgradeQuality)?.let {
+                ActionRow(
+                    icon = if (onRollbackToOriginal != null) SfIcons.Revert else SfIcons.Upgrade,
+                    label = stringResource(
+                        if (onRollbackToOriginal != null) {
+                            R.string.revert_to_original
+                        } else {
+                            R.string.upgrade_quality
+                        },
+                    ),
+                    accent = palette.accent,
+                    enabled = onRollbackToOriginal != null || !upgradeQualityInProgress,
+                    onClick = it,
+                )
+            }
+            onToggleAudioVersion?.let {
+                ActionRow(
+                    icon = if (isAudioVersion) SfIcons.Video else SfIcons.MusicNote,
+                    label = stringResource(
+                        when {
+                            audioVersionMissing && isAudioVersion -> R.string.no_video_version
+                            audioVersionMissing -> R.string.no_audio_version
+                            isAudioVersion -> R.string.convert_to_video
+                            else -> R.string.convert_to_audio
+                        },
+                    ),
+                    accent = palette.accent,
+                    enabled = !audioVersionMissing,
+                    onClick = it,
+                )
+            }
+        }
 
         if (startsGroup()) IosMenuSeparator()
         // Names where each one leads under it, as a menu's "Go to" does.

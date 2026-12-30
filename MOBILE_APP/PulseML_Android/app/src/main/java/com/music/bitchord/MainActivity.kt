@@ -1883,7 +1883,33 @@ private fun BitChordApp(
         } else if (controller != null && !refusedByHost()) {
             val request = ++playRequestGeneration
             scope.launch {
-                val songs = TopPicks.queue(pick).getOrNull().orEmpty()
+                val tasteText = com.music.bitchord.data.IsaiMLTaste.topMoodQuery(context).orEmpty()
+                val detectedLang = com.music.bitchord.data.IsaiMLSmartRadio.detectLanguage(tasteText)
+                val targetLang = if (detectedLang != com.music.bitchord.data.MusicLang.UNKNOWN) {
+                    detectedLang
+                } else {
+                    com.music.bitchord.data.MusicLang.TAMIL
+                }
+                val rawSongs = TopPicks.queue(pick).getOrNull().orEmpty()
+                val langFiltered = rawSongs.filter { s ->
+                    val sl = com.music.bitchord.data.IsaiMLSmartRadio.detectLanguage(s)
+                    sl == targetLang || sl == com.music.bitchord.data.MusicLang.UNKNOWN
+                }
+                var songs = if (langFiltered.size >= 5) langFiltered else emptyList()
+                if (songs.isEmpty()) {
+                    val moodQuery = when {
+                        pick.mood != null -> "${targetLang.label} ${label.ifBlank { pick.mood!!.name.lowercase().replace('_', ' ') }} songs"
+                        else -> "${targetLang.label} hit songs"
+                    }
+                    songs = runCatching {
+                        YtMusicRepository.search(moodQuery, SearchFilter.SONGS)
+                            .getOrNull()
+                            ?.filterIsInstance<SearchResult.Track>()
+                            ?.map { it.song }
+                            .orEmpty()
+                    }.getOrDefault(emptyList())
+                }
+                if (songs.isEmpty()) songs = rawSongs
                 if (request != playRequestGeneration) return@launch
                 val activeController = controller ?: return@launch
                 if (songs.isEmpty()) {
@@ -1893,8 +1919,8 @@ private fun BitChordApp(
                 val sourceId = pick.watch?.playlistId ?: pick.mood?.name
                 val station = songs.map {
                     it.copy(
-                        radioName = label,
-                        playbackSource = label,
+                        radioName = "${targetLang.label} · $label",
+                        playbackSource = "${targetLang.label} · $label",
                         playbackSourceType = PlaybackSourceType.HOME,
                         playbackSourceId = sourceId,
                     )

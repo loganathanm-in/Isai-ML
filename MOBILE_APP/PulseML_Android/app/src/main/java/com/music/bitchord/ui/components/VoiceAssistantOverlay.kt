@@ -400,8 +400,8 @@ fun VoiceAssistantOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(220)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it / 5 },
-        exit = fadeOut(tween(180)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 5 },
+        enter = fadeIn(tween(220)) + slideInVertically(tween(340, easing = FastOutSlowInEasing)) { -it / 5 },
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 5 },
         modifier = modifier,
     ) {
         val infinite = rememberInfiniteTransition(label = "siriAura")
@@ -442,41 +442,41 @@ fun VoiceAssistantOverlay(
                     },
                 ),
         ) {
-            // Subtle Siri-like luminous border around screen edges while listening
+            // Theme-matched curved inner liquid-glass rim (no rainbow boxy outline!)
             SiriEdgeGlow(
                 active = isListening || isSearching,
-                intensity = if (isListening) 0.55f + smoothedRms * 0.45f else if (isSearching) 0.45f else 0.22f,
+                intensity = if (isListening) 0.50f + smoothedRms * 0.45f else if (isSearching) 0.35f else 0.14f,
                 phase = sweepShift,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Floating Siri-inspired Liquid Glass panel rising cleanly above the bottom dock
-            val cardShape = RoundedCornerShape(30.dp)
+            // Floating Apple Intelligence-style Liquid Glass panel anchored at the TOP,
+            // curved smoothly to match rounded phone corners with zero clipped lines!
+            val cardShape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp, bottomStart = 30.dp, bottomEnd = 30.dp)
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
                     .imePadding()
-                    .padding(start = 14.dp, end = 14.dp, bottom = 92.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .fillMaxWidth()
                     .clip(cardShape)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF0A0F1D).copy(alpha = 0.88f),
-                                Color(0xFF0D1426).copy(alpha = 0.90f),
-                                Color(0xFF070A12).copy(alpha = 0.94f),
+                                Color(0xFF0A0A0E).copy(alpha = 0.88f),
+                                Color(0xFF141116).copy(alpha = 0.84f),
+                                Color(0xFF0B0A0F).copy(alpha = 0.90f),
                             ),
                         ),
                     )
                     .border(
-                        width = if (isListening) 1.5.dp else 1.dp,
-                        brush = Brush.sweepGradient(
+                        width = if (isListening) 1.2.dp else 0.8.dp,
+                        brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF0A84FF).copy(alpha = if (isListening) 0.95f else 0.40f),
-                                Color(0xFFBF5AF2).copy(alpha = if (isListening) 0.90f else 0.35f),
-                                Color(0xFFFF375F).copy(alpha = if (isListening) 0.85f else 0.28f),
-                                Color(0xFF64D2FF).copy(alpha = if (isListening) 0.95f else 0.38f),
-                                Color(0xFF0A84FF).copy(alpha = if (isListening) 0.95f else 0.40f),
+                                Color.White.copy(alpha = if (isListening) 0.46f else 0.24f),
+                                Color(0xFFFF375F).copy(alpha = if (isListening) 0.34f else 0.12f),
+                                Color.White.copy(alpha = 0.10f),
                             ),
                         ),
                         shape = cardShape,
@@ -500,7 +500,7 @@ fun VoiceAssistantOverlay(
                             .clip(CircleShape)
                             .background(
                                 Brush.linearGradient(
-                                    listOf(Color(0xFF0A84FF), Color(0xFFBF5AF2), Color(0xFFFF375F)),
+                                    listOf(Color(0xFFFF375F), Color(0xFF9F1239)),
                                 ),
                             ),
                     ) {
@@ -568,7 +568,7 @@ fun VoiceAssistantOverlay(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(
-                                    if (active) Color(0xFF64D2FF) else Color.White.copy(alpha = 0.09f),
+                                    if (active) Color(0xFFFF375F) else Color.White.copy(alpha = 0.09f),
                                 )
                                 .clickable {
                                     voiceMode = id
@@ -594,7 +594,7 @@ fun VoiceAssistantOverlay(
                             withStyle(
                                 SpanStyle(
                                     color = if (spokenText.isBlank()) Color.White.copy(alpha = 0.55f)
-                                    else if (highlight) Color(0xFF64D2FF) else Color.White,
+                                    else if (highlight) Color(0xFFFF6B8A) else Color.White,
                                     fontWeight = if (spokenText.isBlank()) FontWeight.Medium else FontWeight.Bold,
                                 ),
                             ) {
@@ -800,7 +800,7 @@ fun VoiceAssistantOverlay(
                             .background(
                                 if (isListening) {
                                     Brush.linearGradient(
-                                        listOf(Color(0xFF0A84FF), Color(0xFFBF5AF2), Color(0xFFFF375F)),
+                                        listOf(Color(0xFFFF375F), Color(0xFFE11D48)),
                                     )
                                 } else {
                                     Brush.linearGradient(
@@ -917,20 +917,20 @@ private fun SiriEdgeGlow(
         if (alpha <= 0.01f) return@Canvas
         val w = size.width
         val h = size.height
-        val shiftX = w * phase
-        val brush = Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF0A84FF).copy(alpha = alpha * 0.65f),
-                Color(0xFFBF5AF2).copy(alpha = alpha * 0.58f),
-                Color(0xFFFF375F).copy(alpha = alpha * 0.55f),
-                Color(0xFF64D2FF).copy(alpha = alpha * 0.62f),
+        val corner = 42.dp.toPx()
+        val inset = 2.dp.toPx()
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = alpha * 0.42f),
+                    Color(0xFFFF375F).copy(alpha = alpha * 0.28f),
+                    Color.Transparent,
+                ),
             ),
-            start = Offset(-w * 0.4f + shiftX, 0f),
-            end = Offset(w * 0.6f + shiftX, h * 0.6f),
-        )
-        drawRect(
-            brush = brush,
-            style = Stroke(width = 12.dp.toPx()),
+            topLeft = Offset(inset, inset),
+            size = androidx.compose.ui.geometry.Size(w - inset * 2f, h - inset * 2f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner, corner),
+            style = Stroke(width = 4.dp.toPx()),
         )
     }
 }

@@ -747,49 +747,23 @@ private fun HomeTitle(
                     }
                 }
             }
-            // Sized by the wordmark alone, so the cap, which is taller than
-            // the mark, overflows it without moving anything in the row.
-            Box(
-                modifier = Modifier
-                    .height(logoHeight)
-                    .aspectRatio(LOGO_ASPECT)
-                    .then(
-                        if (capTap != null) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = capTap,
-                            )
-                        } else {
-                            Modifier
-                        },
-                    ),
+            // Bold standalone Isai ML 3D music note icon + crisp separate "Isai ML" label underneath
+            Column(
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(
-                    painter = painterResource(Res.drawable.ic_logo),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.fillMaxSize(),
+                androidx.compose.foundation.Image(
+                    painter = painterResource(Res.drawable.isaiml_note_mark),
+                    contentDescription = "Isai ML",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(44.dp),
                 )
-                if (capTap != null) {
-                    val label = stringResource(Res.string.santa_cap_play)
-                    SantaCap(
-                        Modifier
-                            .wrapContentSize(Alignment.TopStart, unbounded = true)
-                            .offset(capX, capY)
-                            .size(capWidth, capHeight)
-                            .graphicsLayer {
-                                rotationZ = CAP_TILT + wobble.value
-                                transformOrigin = TransformOrigin(CAP_BRIM_X, CAP_BRIM_Y)
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClickLabel = label,
-                                onClick = capTap,
-                            ),
-                    )
-                }
+                androidx.compose.foundation.Image(
+                    painter = painterResource(Res.drawable.isaiml_wordmark),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.height(22.dp).width(96.dp),
+                )
             }
             if (replayYear != null) {
                 Spacer(Modifier.width(14.dp))

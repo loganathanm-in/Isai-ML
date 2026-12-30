@@ -578,9 +578,8 @@ fun <T : Any> IosMenuPopover(
         )
         val shadowPlate = measurables[1].measure(Constraints.fixed(panel.width, panel.height))
         val anchorBounds = menuAnchor?.translate(-overlayOffset)
-        val right = anchorBounds?.right?.roundToInt() ?: (width - margin)
-        val panelX = (right - panel.width)
-            .coerceIn(margin, (width - margin - panel.width).coerceAtLeast(margin))
+        // Open cleanly from the LEFT side (distinct Isai ML signature popover).
+        val panelX = margin.coerceIn(0, (width - panel.width).coerceAtLeast(0))
         val lowest = (bottom - panel.height).coerceAtLeast(top)
         val hangsDown = anchorBounds != null && anchorBounds.center.y < height / 2f
         val panelY = if (hangsDown) anchorBounds.top.roundToInt().coerceIn(top, lowest) else lowest
@@ -589,7 +588,7 @@ fun <T : Any> IosMenuPopover(
             val p = progress.value
             alpha = (p * 2.5f).coerceIn(0f, 1f)
             if (!reduceMotion) {
-                transformOrigin = TransformOrigin(1f, if (hangsDown) 0f else 1f)
+                transformOrigin = TransformOrigin(0f, if (hangsDown) 0f else 1f)
                 val scale = lerp(0.3f, 1f, p)
                 scaleX = scale
                 scaleY = scale

@@ -285,7 +285,7 @@ fun IsaiMLListeningPulseCard(onOpenReplay: () -> Unit) {
         Icon(
             Icons.Rounded.AutoAwesome,
             contentDescription = null,
-            tint = Color(0xFF0A84FF),
+            tint = Color(0xFFFF375F),
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(10.dp))

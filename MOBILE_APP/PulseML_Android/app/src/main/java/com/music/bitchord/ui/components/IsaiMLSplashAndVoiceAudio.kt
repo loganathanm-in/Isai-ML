@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,20 +40,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.music.bitchord.R
 import kotlinx.coroutines.delay
 import kotlin.concurrent.thread
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
 /**
  * Crisp synthesized crystalline voice-assistant activation chime ("ting-whoosh").
- * 100% original procedural audio — zero copyrighted Apple/OpenAI files!
+ * 100% original procedural audio — zero copyrighted external files.
  */
 object IsaiMLVoiceChime {
     fun playActivate() {
@@ -69,7 +67,6 @@ object IsaiMLVoiceChime {
                     val attack = (t / 0.014).coerceIn(0.0, 1.0)
                     val decay = exp(-t * 14.0)
                     val env = attack * decay
-                    // Warm ascending harmonic interval (E5 -> B5)
                     val f1 = 659.25
                     val f2 = 987.77
                     val w2 = ((t - 0.045) / 0.015).coerceIn(0.0, 1.0)
@@ -103,13 +100,13 @@ object IsaiMLVoiceChime {
 }
 
 /**
- * Animated Siri / Alexa-inspired glowing breathing orb icon for the center
- * bottom-navigation Voice button.
+ * Always-alive breathing Liquid-Glass Voice Orb for the center bottom-dock tab.
+ * Styled to harmonize with Isai ML's obsidian glass + rose/pearl identity (no harsh rainbow).
  */
 @Composable
 fun IsaiMLSiriOrbIcon(
     active: Boolean,
-    size: Dp = 28.dp,
+    size: Dp = 30.dp,
     modifier: Modifier = Modifier,
 ) {
     val inf = rememberInfiniteTransition(label = "voiceOrb")
@@ -117,34 +114,50 @@ fun IsaiMLSiriOrbIcon(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (active) 2200 else 5600, easing = LinearEasing),
+            animation = tween(if (active) 2000 else 4400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "orbSpin",
     )
     val pulse by inf.animateFloat(
-        initialValue = if (active) 0.94f else 0.96f,
-        targetValue = if (active) 1.10f else 1.04f,
+        initialValue = if (active) 0.92f else 0.94f,
+        targetValue = if (active) 1.12f else 1.07f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (active) 850 else 1800, easing = FastOutSlowInEasing),
+            animation = tween(if (active) 780 else 1550, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "orbPulse",
+    )
+    val wave by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "orbWave",
     )
     Canvas(modifier = modifier.size(size).scale(pulse)) {
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
         val r = this.size.minDimension / 2f
         val rad = spin * (PI / 180.0).toFloat()
-        val gx = cx + kotlin.math.cos(rad) * r * 0.45f
-        val gy = cy + kotlin.math.sin(rad) * r * 0.45f
+        val gx = cx + cos(rad) * r * 0.42f
+        val gy = cy + sin(rad) * r * 0.42f
 
-        // Soft outer sky-blue aura
+        // Gentle expanding pearl/rose ripple ring so it stays alive even on Home!
+        val rippleR = r * (0.78f + wave * 0.44f)
+        drawCircle(
+            color = Color(0xFFFF375F).copy(alpha = (1f - wave) * (if (active) 0.55f else 0.30f)),
+            radius = rippleR,
+            style = Stroke(width = (1.1.dp).toPx()),
+        )
+        // Soft ambient glow halo
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFF38BDF8).copy(alpha = if (active) 0.65f else 0.40f),
-                    Color(0xFF0A84FF).copy(alpha = if (active) 0.28f else 0.14f),
+                    Color(0xFFFF375F).copy(alpha = if (active) 0.58f else 0.36f),
+                    Color(0xFFFFFFFF).copy(alpha = 0.08f),
                     Color.Transparent,
                 ),
                 center = Offset(cx, cy),
@@ -152,65 +165,67 @@ fun IsaiMLSiriOrbIcon(
             ),
             radius = r * 1.18f,
         )
-        // Translucent orb body
+        // Glossy frosted liquid-glass orb body matching Isai ML red/pink/white logo!
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFFE0F2FE),
-                    Color(0xFF38BDF8),
-                    Color(0xFF0A84FF),
-                    Color(0xFF6366F1),
+                    Color(0xFFFFFFFF),
+                    Color(0xFFFF8BA7),
+                    Color(0xFFFF2D55),
+                    Color(0xFF9F1239),
                 ),
                 center = Offset(gx, gy),
-                radius = r * 1.15f,
+                radius = r * 1.12f,
             ),
-            radius = r * 0.80f,
+            radius = r * 0.78f,
         )
-        // Crisp glowing Alexa-inspired sky-blue ring
+        // Crisp rotating glass rim highlight
         drawCircle(
             brush = Brush.sweepGradient(
                 colors = listOf(
-                    Color(0xFF7DD3FC),
-                    Color(0xFF0A84FF),
-                    Color(0xFFA78BFA),
-                    Color(0xFF38BDF8),
-                    Color(0xFF7DD3FC),
+                    Color.White.copy(alpha = 0.90f),
+                    Color(0xFFFF375F).copy(alpha = 0.85f),
+                    Color(0xFFFFB4C6).copy(alpha = 0.72f),
+                    Color.White.copy(alpha = 0.45f),
+                    Color.White.copy(alpha = 0.90f),
                 ),
             ),
-            radius = r * 0.80f,
-            style = Stroke(width = (1.8.dp).toPx()),
+            radius = r * 0.78f,
+            style = Stroke(width = (1.6.dp).toPx()),
         )
-        // Center sound sparkle highlight
+        // Tiny internal floating wave specular dot
         drawCircle(
-            color = Color.White.copy(alpha = 0.88f),
-            radius = r * 0.20f,
-            center = Offset(cx - r * 0.14f, cy - r * 0.16f),
+            color = Color.White.copy(alpha = 0.92f),
+            radius = r * 0.17f,
+            center = Offset(cx - r * 0.16f + cos(rad) * r * 0.08f, cy - r * 0.16f),
         )
     }
 }
 
 /**
- * Bold, ultra-smooth cold-launch animated Isai ML brand intro (~1.15s).
- * Lands the clean transparent Isai ML wordmark with soft studio bloom — no Santa hat!
+ * Bold animated cold-launch intro showcasing the new red/pink 3D music note mark
+ * rising cleanly first, followed by the transparent white+pink "Isai ML" wordmark.
  */
 @Composable
 fun IsaiMLSplashOverlay(
     visible: Boolean,
     onFinished: () -> Unit,
 ) {
-    val logoScale = remember { Animatable(0.76f) }
-    val logoAlpha = remember { Animatable(0f) }
-    val tagAlpha = remember { Animatable(0f) }
+    val noteScale = remember { Animatable(0.55f) }
+    val noteAlpha = remember { Animatable(0f) }
+    val wordAlpha = remember { Animatable(0f) }
+    val wordOffset = remember { Animatable(18f) }
 
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect
-        logoAlpha.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
-        logoScale.animateTo(
+        noteAlpha.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
+        noteScale.animateTo(
             1f,
             spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
         )
-        tagAlpha.animateTo(1f, tween(280))
-        delay(520)
+        wordAlpha.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+        wordOffset.animateTo(0f, tween(340, easing = FastOutSlowInEasing))
+        delay(560)
         onFinished()
     }
 
@@ -224,11 +239,11 @@ fun IsaiMLSplashOverlay(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF0C1A36),
-                            Color(0xFF050811),
-                            Color(0xFF020409),
+                            Color(0xFF3A0A1B),
+                            Color(0xFF0A0509),
+                            Color(0xFF020204),
                         ),
-                        radius = 1200f,
+                        radius = 1250f,
                     ),
                 ),
             contentAlignment = Alignment.Center,
@@ -238,35 +253,36 @@ fun IsaiMLSplashOverlay(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(210.dp).alpha(logoAlpha.value * 0.5f)) {
+                    Canvas(Modifier.size(170.dp).alpha(noteAlpha.value * 0.52f)) {
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    Color(0xFF0A84FF).copy(alpha = 0.45f),
-                                    Color(0xFF38BDF8).copy(alpha = 0.14f),
+                                    Color(0xFFFF2D55).copy(alpha = 0.55f),
+                                    Color(0xFFFF6B8A).copy(alpha = 0.16f),
                                     Color.Transparent,
                                 ),
                             ),
                         )
                     }
                     Image(
-                        painter = painterResource(R.drawable.isaiml_wordmark),
-                        contentDescription = "Isai ML",
+                        painter = painterResource(R.drawable.isaiml_note_mark),
+                        contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .width(216.dp)
-                            .scale(logoScale.value)
-                            .alpha(logoAlpha.value),
+                            .size(98.dp)
+                            .scale(noteScale.value)
+                            .alpha(noteAlpha.value),
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Spatial Sound · Pure Flow",
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 13.sp,
-                    letterSpacing = 2.0.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.alpha(tagAlpha.value),
+                Spacer(Modifier.height(14.dp))
+                Image(
+                    painter = painterResource(R.drawable.isaiml_wordmark),
+                    contentDescription = "Isai ML",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .width(196.dp)
+                        .alpha(wordAlpha.value)
+                        .scale(0.96f + wordAlpha.value * 0.04f),
                 )
             }
         }

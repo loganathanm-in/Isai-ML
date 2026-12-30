@@ -2,7 +2,7 @@
   const TRACKS = [
     { title: "Midnight Monsoon", artist: "Isai ML Spatial Demo · 24-bit" },
     { title: "Sapphire Horizon", artist: "Ilaiyaraaja Vibe · Lossless" },
-    { title: "Electric Vellore", artist: "Innovation Hacks · 320 kbps" },
+    { title: "Electric Vellore", artist: "Isai ML Studio · 320 kbps" },
   ];
 
   // 1. Live Deep-Link Routing (/song/<id>, /invite/<code>, /party/<code>)
@@ -185,9 +185,9 @@
     const gap = 4;
     const bw = (w - gap * (bars - 1)) / bars;
     const grad = ctx.createLinearGradient(0, h, w, 0);
-    grad.addColorStop(0, "#22d3ee");
-    grad.addColorStop(0.6, "#3b82f6");
-    grad.addColorStop(1, "#f5c96b");
+    grad.addColorStop(0, "#ff375f");
+    grad.addColorStop(0.55, "#e11d48");
+    grad.addColorStop(1, "#fda4af");
     ctx.fillStyle = grad;
     for (let i = 0; i < bars; i++) {
       const amp = playing ? 0.85 : 0.28;

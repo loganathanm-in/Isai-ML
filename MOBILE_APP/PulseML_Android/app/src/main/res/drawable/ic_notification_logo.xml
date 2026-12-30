@@ -3,11 +3,8 @@
     android:height="24dp"
     android:viewportWidth="100"
     android:viewportHeight="100">
+    <!-- Clean Isai ML notification & Quick Settings silhouette -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M28,18 L78,50 L28,82 Z M52,37 L52,58 C50,56.5 47,56 44,57 C40,58.3 38,62 39.5,65.5 C41,69 45.5,70.5 49.5,69 C53.2,67.5 55.5,64 55.5,60 L55.5,43.5 L66,47.5 L66,41.5 Z"
-        android:fillType="evenOdd" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M14,43 L19,43 L19,57 L14,57 Z M6,47 L10.5,47 L10.5,53 L6,53 Z" />
+        android:pathData="M36,22 L80,12 C83,11.3 86,13.6 86,16.7 L86,65 C86,74.4 77.6,82 67.5,82 C58.9,82 52,76.5 52,69.5 C52,62.5 58.9,57 67.5,57 C71.6,57 75.4,58.1 78,60 L78,31 L44,38.5 L44,72 C44,81.4 35.6,89 25.5,89 C16.9,89 10,83.5 10,76.5 C10,69.5 16.9,64 25.5,64 C29.6,64 33.4,65.1 36,67 Z" />
 </vector>

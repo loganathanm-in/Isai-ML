@@ -122,7 +122,7 @@ fun GlassNavBar(
     // lambda, which the tab bar sees as a changed argument and recomposes on.
     val pillShape = remember { RoundedCornerShape(percent = 50) }
     val contentColor = glassContentColor()
-    val selectedColor = if (contentColor == Color.White) Color(0xFF0A84FF) else Color(0xFF007AFF)
+    val selectedColor = Color(0xFFFF375F)
     val unselectedColor = contentColor.copy(alpha = 0.65f)
     val haptics = rememberHaptics()
 

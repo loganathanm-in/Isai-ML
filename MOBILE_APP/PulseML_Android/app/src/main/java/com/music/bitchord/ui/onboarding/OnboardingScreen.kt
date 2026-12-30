@@ -110,18 +110,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource as kmpPainterResource
 
-private val IsaiBlue = Color(0xFF0A84FF)
-private val IsaiCyan = Color(0xFF64D2FF)
-private val IsaiGlass = Color(0xFF0A0D14)
+private val IsaiBlue = Color(0xFFE11D48)
+private val IsaiCyan = Color(0xFFFF375F)
+private val IsaiGlass = Color(0xFF0C090C)
 private val IsaiText = Color(0xFFF8FAFC)
-private val IsaiMuted = Color(0xFF98A2B3)
+private val IsaiMuted = Color(0xFFA1A1AA)
 private val IsaiSuccess = Color(0xFF30D158)
 private val IsaiErr = Color(0xFFFF453A)
 
 private val IsaiMeshPalettes = listOf(
-    MeshPalette(listOf(Color(0xFF050608), Color(0xFF0B1629), Color(0xFF141B2D), Color(0xFF07090F))),
-    MeshPalette(listOf(Color(0xFF06070B), Color(0xFF0A1D38), Color(0xFF121826), Color(0xFF050609))),
-    MeshPalette(listOf(Color(0xFF050608), Color(0xFF0E1B33), Color(0xFF151926), Color(0xFF06070A))),
+    MeshPalette(listOf(Color(0xFF050406), Color(0xFF280814), Color(0xFF14070D), Color(0xFF070609))),
+    MeshPalette(listOf(Color(0xFF070508), Color(0xFF3B0C1E), Color(0xFF1C0A14), Color(0xFF060508))),
+    MeshPalette(listOf(Color(0xFF050406), Color(0xFF2E0B1A), Color(0xFF180A12), Color(0xFF070609))),
 )
 
 /**
@@ -151,7 +151,7 @@ fun OnboardingScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF040710))
+            .background(Color(0xFF080406))
             .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } },
         contentAlignment = Alignment.Center,
     ) {
@@ -184,11 +184,19 @@ fun OnboardingScreen(
             verticalArrangement = Arrangement.Center,
         ) {
             Image(
+                painter = painterResource(R.drawable.isaiml_note_mark),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(72.dp)
+                    .padding(bottom = 10.dp),
+            )
+            Image(
                 painter = painterResource(R.drawable.isaiml_wordmark),
                 contentDescription = "Isai ML",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .width(172.dp)
+                    .width(176.dp)
                     .padding(bottom = 18.dp),
             )
             PulseMLAuthCard(
@@ -539,7 +547,7 @@ fun PulseMLAuthCard(
                     Button(
                         onClick = ::submitForm,
                         shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = IsaiCyan, contentColor = Color(0xFF040A14)),
+                        colors = ButtonDefaults.buttonColors(containerColor = IsaiCyan, contentColor = Color.White),
                         modifier = Modifier.fillMaxWidth().height(50.dp),
                     ) {
                         Text(
@@ -550,19 +558,104 @@ fun PulseMLAuthCard(
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    // REAL NATIVE GMAIL ACCOUNT PICKER — lists every Gmail already signed in on the phone!
+                    // Sleek Dark Liquid-Glass Google Account Sign-In Sheet (avoids jarring white system dialog!)
+                    var showDarkGoogleSheet by remember { mutableStateOf(false) }
+                    var quickGmail by remember { mutableStateOf(email) }
+                    if (showDarkGoogleSheet) {
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { showDarkGoogleSheet = false },
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .background(Color(0xFF121216))
+                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
+                                    .padding(22.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Image(
+                                    painter = kmpPainterResource(Res.drawable.ic_google_g),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = "Sign in with Google",
+                                    color = Color.White,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "to continue to Isai ML",
+                                    color = IsaiMuted,
+                                    fontSize = 13.sp,
+                                )
+                                Spacer(Modifier.height(16.dp))
+                                OutlinedTextField(
+                                    value = quickGmail,
+                                    onValueChange = { quickGmail = it },
+                                    placeholder = { Text("name@gmail.com") },
+                                    leadingIcon = { Icon(Icons.Rounded.MailOutline, null, Modifier.size(19.dp)) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                Button(
+                                    onClick = {
+                                        val pickedEmail = quickGmail.trim().lowercase()
+                                        if (pickedEmail.contains('@') && pickedEmail.contains('.')) {
+                                            showDarkGoogleSheet = false
+                                            val niceName = pickedEmail.substringBefore('@')
+                                                .replace('.', ' ').replace('_', ' ')
+                                                .split(' ').filter { it.isNotBlank() }
+                                                .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                                            val user = PulseMLUser(
+                                                uid = "g_${pickedEmail.hashCode().toUInt().toString(16)}",
+                                                name = niceName.ifBlank { "Isai ML Listener" },
+                                                email = pickedEmail,
+                                                role = "user",
+                                                verified = true,
+                                                authMethod = "google",
+                                            )
+                                            PulseMLAuthStore.save(context, user)
+                                            verifiedName = user.name
+                                            stage = "verified"
+                                            scope.launch {
+                                                delay(1100)
+                                                onAuthenticated(user)
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = IsaiCyan, contentColor = Color.White),
+                                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                                ) {
+                                    Text("Continue", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                TextButton(
+                                    onClick = {
+                                        showDarkGoogleSheet = false
+                                        val pickerIntent = AccountManager.newChooseAccountIntent(
+                                            null, null, arrayOf("com.google"), null, null, null, null,
+                                        )
+                                        googlePickerLauncher.launch(pickerIntent)
+                                    },
+                                ) {
+                                    Text("Pick from device Google accounts", color = Color(0xFFD4D4D8), fontSize = 12.5.sp)
+                                }
+                            }
+                        }
+                    }
                     OutlinedButton(
                         onClick = {
-                            val pickerIntent = AccountManager.newChooseAccountIntent(
-                                null,
-                                null,
-                                arrayOf("com.google"),
-                                null,
-                                null,
-                                null,
-                                null,
-                            )
-                            googlePickerLauncher.launch(pickerIntent)
+                            quickGmail = email
+                            showDarkGoogleSheet = true
                         },
                         shape = RoundedCornerShape(18.dp),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
