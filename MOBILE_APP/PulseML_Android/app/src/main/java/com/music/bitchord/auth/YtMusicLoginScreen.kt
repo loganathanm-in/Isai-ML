@@ -58,6 +58,8 @@ private const val TAG = "BitChord"
 @Composable
 fun YtMusicLoginScreen(
     mode: WebSessionMode,
+    /** Optional email hint carried over from Isai ML ID to prefill Google sign-in. */
+    emailHint: String? = null,
     /** Cookie snapshot to install before opening an existing account's channel picker. */
     initialCookie: String? = null,
     onCaptured: (CapturedSession) -> Unit,
@@ -115,7 +117,15 @@ fun YtMusicLoginScreen(
                 }
 
                 webView = this
-                loadUrl(if (mode == WebSessionMode.SIGN_IN) LOGIN_URL else "$MUSIC_ORIGIN/")
+                val signInUrl = if (mode == WebSessionMode.SIGN_IN) {
+                    val cleanHint = emailHint?.trim().orEmpty()
+                    if (cleanHint.isNotBlank()) {
+                        LOGIN_URL + "&Email=" + java.net.URLEncoder.encode(cleanHint, "UTF-8")
+                    } else LOGIN_URL
+                } else {
+                    "$MUSIC_ORIGIN/"
+                }
+                loadUrl(signInUrl)
             }
         },
     )

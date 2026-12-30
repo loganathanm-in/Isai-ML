@@ -747,24 +747,13 @@ private fun HomeTitle(
                     }
                 }
             }
-            // Bold standalone Isai ML 3D music note icon + crisp separate "Isai ML" label underneath
-            Column(
-                horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                androidx.compose.foundation.Image(
-                    painter = painterResource(Res.drawable.isaiml_note_mark),
-                    contentDescription = "Isai ML",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(44.dp),
-                )
-                androidx.compose.foundation.Image(
-                    painter = painterResource(Res.drawable.isaiml_wordmark),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.height(22.dp).width(96.dp),
-                )
-            }
+            // Clean standalone white musical note mark at Home top-left (per reference image 1).
+            androidx.compose.foundation.Image(
+                painter = painterResource(Res.drawable.isaiml_white_note),
+                contentDescription = "Isai ML",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(38.dp),
+            )
             if (replayYear != null) {
                 Spacer(Modifier.width(14.dp))
                 ReplayYearButton(replayYear, height = logoHeight * 0.68f)

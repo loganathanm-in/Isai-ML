@@ -87,6 +87,7 @@ fun clearSpotifyWebSession() {
 fun SpotifyLoginScreen(
     onConnected: (String) -> Unit,
     modifier: Modifier = Modifier,
+    emailHint: String? = null,
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
@@ -127,6 +128,14 @@ fun SpotifyLoginScreen(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         canGoBack = view.canGoBack()
+                        val cleanHint = emailHint?.trim().orEmpty()
+                        if (cleanHint.isNotBlank() && url?.startsWith("https://accounts.spotify.com") == true) {
+                            val escaped = cleanHint.replace("\\", "\\\\").replace("'", "\\'")
+                            view.evaluateJavascript(
+                                "(function(){var i=document.querySelector('#login-username, input[type=\"email\"], input[name=\"username\"]');if(i&&!i.value){i.value='$escaped';i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));}})();",
+                                null,
+                            )
+                        }
                         if (sent || url?.startsWith("https://open.spotify.com") != true) return
                         val raw = CookieManager.getInstance().getCookie("https://open.spotify.com") ?: return
                         val token = raw.split(";")

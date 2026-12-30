@@ -429,10 +429,14 @@ fun SettingsScreen(
         backupScope.launch {
             exportStatus = Backup.exportTo(context, target).fold(
                 onSuccess = { months ->
-                    context.getString(R.string.export_succeeded, context.countOfMonths(months))
+                    val msg = context.getString(R.string.export_succeeded, context.countOfMonths(months))
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    msg
                 },
                 onFailure = {
-                    context.getString(R.string.export_failed, it.message ?: context.getString(R.string.unknown_error))
+                    val msg = context.getString(R.string.export_failed, it.message ?: context.getString(R.string.unknown_error))
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    msg
                 },
             )
         }
@@ -444,10 +448,14 @@ fun SettingsScreen(
         backupScope.launch {
             importStatus = Backup.importFrom(context, source).fold(
                 onSuccess = {
-                    context.getString(R.string.import_succeeded, context.countOfMonths(it.months), it.from)
+                    val msg = context.getString(R.string.import_succeeded, context.countOfMonths(it.months), it.from)
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    msg
                 },
                 onFailure = {
-                    context.getString(R.string.import_failed, it.message ?: context.getString(R.string.unknown_error))
+                    val msg = context.getString(R.string.import_failed, it.message ?: context.getString(R.string.unknown_error))
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    msg
                 },
             )
         }
@@ -2257,7 +2265,7 @@ fun SettingsScreen(
                                 .padding(vertical = 6.dp, horizontal = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            val accentBlue = Color(0xFF0A84FF)
+                            val accentBlue = Color(0xFFFF375F)
                             val preview = option.previewRes
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -2432,29 +2440,19 @@ fun SettingsScreen(
         if (section == null && searchQuery.isBlank()) {
         val remoteFlags by com.music.bitchord.data.IsaiMLCloudSync.flags.collectAsStateWithLifecycle()
         val oldApkUrl = remoteFlags.previousVersionUrl.trim()
+        var showVersionArchive by remember { mutableStateOf(false) }
+        if (showVersionArchive) {
+            com.music.bitchord.ui.components.VersionArchiveDialog(
+                adminPreviousUrl = oldApkUrl,
+                onDismiss = { showVersionArchive = false },
+            )
+        }
         SettingsGroup(header = "Version Archive", topSpacing = 12.dp) {
             SettingsRow(
                 icon = SfIcons.History,
                 title = "Switch to Old Version",
-                subtitle = if (oldApkUrl.isNotBlank()) "Download previously published Isai ML release" else "No archived version published in Admin yet",
-                onClick = {
-                    if (oldApkUrl.startsWith("https://")) {
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(oldApkUrl),
-                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    } else {
-                        android.widget.Toast.makeText(
-                            context,
-                            "No archived version published yet.",
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                },
+                subtitle = "View previous releases, features & install",
+                onClick = { showVersionArchive = true },
             )
         }
         val buildNumber = remember(context) {
@@ -2463,53 +2461,105 @@ fun SettingsScreen(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
             }.getOrNull() ?: com.music.bitchord.BuildConfig.VERSION_CODE.toLong()
         }
-        val linkColor = Color(0xFFFF375F)
-        val linkStyles = TextLinkStyles(
+        val subtleLinkStyle = TextLinkStyles(
             style = SpanStyle(
-                color = linkColor,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
                 fontWeight = FontWeight.Medium,
+            ),
+        )
+        val authorLinkStyle = TextLinkStyles(
+            style = SpanStyle(
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.92f),
+                fontWeight = FontWeight.SemiBold,
+                textDecoration = TextDecoration.Underline,
             ),
         )
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 28.dp, bottom = 18.dp, start = 20.dp, end = 20.dp),
+                .padding(top = 34.dp, bottom = 26.dp, start = 24.dp, end = 24.dp),
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.isaiml_note_mark),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Isai ML",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.3.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+            Spacer(Modifier.height(3.dp))
             Text(
-                text = "Isai ML v$version (Build $buildNumber)",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
-                fontWeight = FontWeight.SemiBold,
+                text = "Version $version  ·  Build $buildNumber",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.6.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(10.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-            ) {
-                SettingsFooterLinkChip("GitHub", "https://github.com/loganathanm-in/Isai-ML")
-                SettingsFooterLinkChip("Website", "https://music.loganathanm.in/")
-                SettingsFooterLinkChip("Instagram", "https://www.instagram.com/loki.uiux?avpt=MWlrNXRhYXIxOXh4OQ==")
-                SettingsFooterLinkChip("Instagram", "https://www.instagram.com/loga.ml?gwpx=MW50dTE1YnQ0MjRlYw==")
-            }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = buildAnnotatedString {
-                    append("Built by ")
-                    withLink(LinkAnnotation.Url("https://www.lokeshloki.in/", linkStyles)) {
+                    withLink(LinkAnnotation.Url("https://github.com/loganathanm-in/Isai-ML", subtleLinkStyle)) {
+                        append("GitHub")
+                    }
+                    append("   ·   ")
+                    withLink(LinkAnnotation.Url("https://music.loganathanm.in/", subtleLinkStyle)) {
+                        append("Website")
+                    }
+                    append("   ·   ")
+                    withLink(LinkAnnotation.Url("https://www.instagram.com/loki.uiux?avpt=MWlrNXRhYXIxOXh4OQ==", subtleLinkStyle)) {
+                        append("@loki.uiux")
+                    }
+                    append("   ·   ")
+                    withLink(LinkAnnotation.Url("https://www.instagram.com/loga.ml?gwpx=MW50dTE1YnQ0MjRlYw==", subtleLinkStyle)) {
+                        append("@loga.ml")
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 12.sp,
+                    letterSpacing = 0.25.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .width(44.dp)
+                    .height(0.8.dp)
+                    .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f)),
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = buildAnnotatedString {
+                    append("Crafted by ")
+                    withLink(LinkAnnotation.Url("https://www.lokeshloki.in/", authorLinkStyle)) {
                         append("Lokesh M")
                     }
                     append(" & ")
-                    withLink(LinkAnnotation.Url("https://www.loganathanm.in/", linkStyles)) {
+                    withLink(LinkAnnotation.Url("https://www.loganathanm.in/", authorLinkStyle)) {
                         append("Loganathan M")
                     }
                 },
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 12.sp,
+                    letterSpacing = 0.15.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 textAlign = TextAlign.Center,
             )
         }

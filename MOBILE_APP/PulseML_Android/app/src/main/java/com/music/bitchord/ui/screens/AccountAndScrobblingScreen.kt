@@ -135,6 +135,35 @@ fun AccountAndScrobblingScreen(
             }
         }
 
+        // Unified Email Quick-Link helper (prefills your Isai ML ID email automatically)
+        val loggedEmail = pulseUser?.email?.takeIf { it.isNotBlank() }
+        if (loggedEmail != null && (!signedIn || spotifyConnected.isBlank())) {
+            SettingsGroup(
+                header = "Quick Link ($loggedEmail)",
+                footer = "Your Isai ML ID email is auto-filled for YouTube Music & Spotify. Google and Spotify require one-time sign-in consent for security.",
+            ) {
+                if (!signedIn) {
+                    SettingsRow(
+                        icon = SfIcons.Login,
+                        title = "Connect YouTube Music",
+                        subtitle = "Auto-fill $loggedEmail & link library",
+                        onClick = onSignIn,
+                    )
+                }
+                if (!signedIn && spotifyConnected.isBlank()) {
+                    RowDivider()
+                }
+                if (spotifyConnected.isBlank()) {
+                    SettingsRow(
+                        iconPainter = painterResource(Res.drawable.spotify_logo),
+                        title = "Connect Spotify",
+                        subtitle = "Auto-fill $loggedEmail & sync playlists",
+                        onClick = onOpenSpotify,
+                    )
+                }
+            }
+        }
+
         // One card: who is signed in, which profile is listening, and the way
         // out, with the explanation of profiles underneath.
         SettingsGroup(

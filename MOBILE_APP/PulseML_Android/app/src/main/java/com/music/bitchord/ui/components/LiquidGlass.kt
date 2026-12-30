@@ -65,7 +65,7 @@ private const val BLUR_RADIUS_DP = 8f
 private const val LENS_HEIGHT = 0.5f
 private const val LENS_AMOUNT = 0.5f
 private const val LENS_MAX_DP = 48f
-private const val SURFACE_OPACITY = 0.4f
+private const val SURFACE_OPACITY = 0.22f
 
 /**
  * Resolution fraction the glass surface records and processes its backdrop at.
@@ -237,7 +237,9 @@ fun Modifier.liquidGlass(
     } else {
         Color(0xFF121212)
     }
-    val surfaceTintColor = surfaceTint ?: themeTint.copy(alpha = SURFACE_OPACITY)
+    val surfaceTintColor = surfaceTint ?: themeTint.copy(
+        alpha = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) 0.28f else 0.18f,
+    )
 
     return drawBackdrop(
         backdrop = backdrop,

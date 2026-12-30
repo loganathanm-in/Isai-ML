@@ -6015,8 +6015,10 @@ private fun BitChordApp(
                             }
                         }
                     }
+                    val isaiEmailHint = com.music.bitchord.auth.PulseMLAuthStore.currentUser.collectAsStateWithLifecycle().value?.email
                     YtMusicLoginScreen(
                         mode = mode,
+                        emailHint = if (mode == WebSessionMode.SIGN_IN) isaiEmailHint else null,
                         initialCookie = if (mode == WebSessionMode.SWITCH_CHANNEL) {
                             googleAccounts.firstOrNull { it.accountId == activeAccountId }?.cookie
                         } else null,
@@ -6409,8 +6411,10 @@ private fun BitChordApp(
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                     }
+                    val isaiSpotifyHint = com.music.bitchord.auth.PulseMLAuthStore.currentUser.collectAsStateWithLifecycle().value?.email
                     SpotifyLoginScreen(
                         modifier = Modifier.navigationBarsPadding(),
+                        emailHint = isaiSpotifyHint,
                         onConnected = { token ->
                             AppSettings.setSpotifySpdcToken(token)
                             showSpotifyLogin = false

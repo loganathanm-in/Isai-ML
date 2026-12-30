@@ -47,7 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,7 +57,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -78,7 +77,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -98,24 +99,45 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
+import com.music.bitchord.data.Http
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.ui.haptics.Haptic
 import com.music.bitchord.ui.haptics.rememberHaptics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Request
+import java.net.URLEncoder
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val VOICE_QUICK_PROMPTS = listOf(
     "Tamil songs",
+    "Rathinamo",
     "90s Tamil classics",
-    "Telugu hits",
     "AR Rahman melody",
     "Anirudh trending",
-    "Hindi chill",
+    "Telugu hits",
     "Workout energy",
+)
+
+private val VOICE_LANG_OPTIONS = listOf(
+    "auto" to "Auto",
+    "ta-IN" to "தமிழ்",
+    "en-IN" to "EN",
 )
 
 private enum class VoiceCommandAction { PLAY, PAUSE, NEXT, PREVIOUS }
@@ -123,6 +145,11 @@ private enum class VoiceCommandAction { PLAY, PAUSE, NEXT, PREVIOUS }
 private data class ParsedVoiceInput(
     val command: VoiceCommandAction? = null,
     val searchQuery: String = "",
+)
+
+private data class LyricCandidate(
+    val trackName: String,
+    val artistName: String,
 )
 
 private fun parseVoiceInput(raw: String): ParsedVoiceInput {
@@ -140,7 +167,7 @@ private fun parseVoiceInput(raw: String): ParsedVoiceInput {
             ParsedVoiceInput(command = VoiceCommandAction.PREVIOUS)
         else -> {
             val stripped = clean
-                .replace(Regex("^(hey isai|ok isai|isai|play me|play some|play|search for|search|find me|find|put on)\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(hey isai|ok isai|isai|play me|play some|play|search for|search|find me|find|put on|sing)\\s+", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("\\s+(play pannu|podu|songs play|please)$", RegexOption.IGNORE_CASE), "")
                 .trim()
             ParsedVoiceInput(searchQuery = stripped.ifBlank { clean })
@@ -148,10 +175,39 @@ private fun parseVoiceInput(raw: String): ParsedVoiceInput {
     }
 }
 
+private suspend fun queryLrcLibLyrics(snippet: String): List<LyricCandidate> = withContext(Dispatchers.IO) {
+    runCatching {
+        val encoded = URLEncoder.encode(snippet, "UTF-8")
+        val req = Request.Builder()
+            .url("https://lrclib.net/api/search?q=$encoded")
+            .header("User-Agent", "IsaiML/1.12 (https://music.loganathanm.in)")
+            .build()
+        val json = Json { ignoreUnknownKeys = true }
+        Http.client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use emptyList()
+            val arr = json.parseToJsonElement(res.body.string()) as? JsonArray ?: return@use emptyList()
+            arr.take(5).mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val track = obj["trackName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val artist = obj["artistName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (track.isBlank()) null else LyricCandidate(track, artist)
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun extractSongs(rows: List<SearchResult>?): List<Song> = rows.orEmpty().mapNotNull { row ->
+    when (row) {
+        is SearchResult.TopTrack -> row.song
+        is SearchResult.Track -> row.song
+        is SearchResult.Browse -> null
+    }
+}
+
 /**
- * Floating iOS Siri-inspired Liquid Glass voice music assistant.
- * Renders live spoken transcript at the top, playable song cards underneath,
- * and a sleek `+` / `Ask Isai` / glowing animated Mic bar at the bottom.
+ * Floating iOS Siri-inspired transparent Liquid Glass voice music assistant
+ * with full 4-edge Gemini-style flowing glow and working lyric matching for
+ * Voice Search, Listen & Find, and Sing a Song.
  */
 @Composable
 fun VoiceAssistantOverlay(
@@ -178,41 +234,45 @@ fun VoiceAssistantOverlay(
     var speechAvailable by remember { mutableStateOf(SpeechRecognizer.isRecognitionAvailable(context)) }
     var isListening by remember { mutableStateOf(false) }
     var voiceMode by remember { mutableStateOf("ask") } // ask | listen | sing
+    var langMode by remember { mutableStateOf("auto") }
     var spokenText by remember { mutableStateOf("") }
     var typedInput by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf("Tap the mic and ask for any song") }
     var rmsLevel by remember { mutableFloatStateOf(0f) }
     var isSearching by remember { mutableStateOf(false) }
+    var hasBestMatch by remember { mutableStateOf(false) }
     var songs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var showSuggestions by remember { mutableStateOf(true) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
 
-    fun performSearch(rawQuery: String) {
+    fun performSearch(rawQuery: String, modeOverride: String = voiceMode) {
         val parsed = parseVoiceInput(rawQuery)
-        when (parsed.command) {
-            VoiceCommandAction.PAUSE -> {
-                statusText = "Paused playback"
-                onPausePlayback()
-                return
+        if (modeOverride == "ask") {
+            when (parsed.command) {
+                VoiceCommandAction.PAUSE -> {
+                    statusText = "Paused playback"
+                    onPausePlayback()
+                    return
+                }
+                VoiceCommandAction.PLAY -> {
+                    statusText = "Resuming playback"
+                    onResumePlayback()
+                    onDismiss()
+                    return
+                }
+                VoiceCommandAction.NEXT -> {
+                    statusText = "Skipping to next song"
+                    onNextTrack()
+                    return
+                }
+                VoiceCommandAction.PREVIOUS -> {
+                    statusText = "Going to previous song"
+                    onPreviousTrack()
+                    return
+                }
+                null -> Unit
             }
-            VoiceCommandAction.PLAY -> {
-                statusText = "Resuming playback"
-                onResumePlayback()
-                onDismiss()
-                return
-            }
-            VoiceCommandAction.NEXT -> {
-                statusText = "Skipping to next song"
-                onNextTrack()
-                return
-            }
-            VoiceCommandAction.PREVIOUS -> {
-                statusText = "Going to previous song"
-                onPreviousTrack()
-                return
-            }
-            null -> Unit
         }
         val query = parsed.searchQuery.trim()
         if (query.isEmpty()) return
@@ -223,31 +283,54 @@ fun VoiceAssistantOverlay(
         searchJob?.cancel()
         searchJob = scope.launch {
             isSearching = true
-            statusText = "Searching songs for \"$query\"..."
-            val firstAttempt = YtMusicRepository.searchPage(query, SearchFilter.SONGS, anonymous = false)
-            var found = firstAttempt.getOrNull()?.rows.orEmpty().mapNotNull { row ->
-                when (row) {
-                    is SearchResult.TopTrack -> row.song
-                    is SearchResult.Track -> row.song
-                    is SearchResult.Browse -> null
-                }
+            hasBestMatch = false
+            val isLyricMode = modeOverride == "listen" || modeOverride == "sing"
+            statusText = when (modeOverride) {
+                "listen" -> "Matching heard lyrics for \"$query\"…"
+                "sing" -> "Finding song from sung lyrics…"
+                else -> "Searching songs for \"$query\"…"
             }
-            if (found.isEmpty()) {
-                val fallback = YtMusicRepository.searchPage(query, SearchFilter.ALL, anonymous = false)
-                found = fallback.getOrNull()?.rows.orEmpty().mapNotNull { row ->
-                    when (row) {
-                        is SearchResult.TopTrack -> row.song
-                        is SearchResult.Track -> row.song
-                        is SearchResult.Browse -> null
-                    }
+
+            if (isLyricMode) {
+                val (lrcHits, ytLyrics, ytDirect) = coroutineScope {
+                    val lrc = async { queryLrcLibLyrics(query) }
+                    val yl = async { YtMusicRepository.searchPage("$query lyrics", SearchFilter.SONGS, anonymous = false) }
+                    val yd = async { YtMusicRepository.searchPage(query, SearchFilter.ALL, anonymous = false) }
+                    Triple(lrc.await(), extractSongs(yl.await().getOrNull()?.rows), extractSongs(yd.await().getOrNull()?.rows))
                 }
-            }
-            songs = found.distinctBy { it.videoId }.take(12)
-            isSearching = false
-            statusText = when {
-                firstAttempt.isFailure && songs.isEmpty() -> "Couldn't reach music search. Check your connection."
-                songs.isEmpty() -> "No songs found for \"$query\". Try another voice query."
-                else -> "Top matches for \"$query\""
+                val bestResolved = mutableListOf<Song>()
+                // Resolve top LRCLIB lyric match on YouTube Music for accurate #1 Best Match!
+                lrcHits.firstOrNull()?.let { top ->
+                    val lookup = "${top.trackName} ${top.artistName}".trim()
+                    val resolved = extractSongs(
+                        YtMusicRepository.searchPage(lookup, SearchFilter.SONGS, anonymous = false).getOrNull()?.rows,
+                    )
+                    resolved.firstOrNull()?.let { bestResolved += it }
+                }
+                val merged = (bestResolved + ytDirect + ytLyrics).distinctBy { it.videoId }.take(12)
+                songs = merged
+                hasBestMatch = bestResolved.isNotEmpty() || (ytDirect.isNotEmpty() && merged.isNotEmpty())
+                isSearching = false
+                statusText = when {
+                    merged.isEmpty() -> "Couldn't match \"$query\" — try singing a few clearer words"
+                    bestResolved.isNotEmpty() -> "Best match found from lyrics!"
+                    else -> "Best matches for \"$query\""
+                }
+            } else {
+                val firstAttempt = YtMusicRepository.searchPage(query, SearchFilter.SONGS, anonymous = false)
+                var found = extractSongs(firstAttempt.getOrNull()?.rows)
+                if (found.isEmpty()) {
+                    val fallback = YtMusicRepository.searchPage(query, SearchFilter.ALL, anonymous = false)
+                    found = extractSongs(fallback.getOrNull()?.rows)
+                }
+                songs = found.distinctBy { it.videoId }.take(12)
+                hasBestMatch = songs.isNotEmpty()
+                isSearching = false
+                statusText = when {
+                    firstAttempt.isFailure && songs.isEmpty() -> "Couldn't reach music search. Check your connection."
+                    songs.isEmpty() -> "No songs found for \"$query\". Try another voice query."
+                    else -> "Top matches for \"$query\""
+                }
             }
         }
     }
@@ -258,19 +341,29 @@ fun VoiceAssistantOverlay(
         rmsLevel = 0f
     }
 
-    fun startListening() {
+    fun startListening(modeOverride: String = voiceMode, langOverride: String = langMode) {
         if (!speechAvailable) {
-            statusText = "Voice recognition unavailable — type your song below"
+            statusText = "Voice recognition unavailable — type lyrics or song below"
             return
         }
         haptics.play(Haptic.Select)
         showSuggestions = false
         runCatching {
-            val sr = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also { created ->
+            recognizer?.stopListening()
+            recognizer?.destroy()
+        }
+        recognizer = null
+
+        runCatching {
+            val sr = SpeechRecognizer.createSpeechRecognizer(context).also { created ->
                 created.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         isListening = true
-                        statusText = "Listening..."
+                        statusText = when (modeOverride) {
+                            "listen" -> "Listening to music around you…"
+                            "sing" -> "Sing a few lyric lines…"
+                            else -> "Listening…"
+                        }
                     }
 
                     override fun onBeginningOfSpeech() {
@@ -291,31 +384,36 @@ fun VoiceAssistantOverlay(
                     override fun onError(error: Int) {
                         isListening = false
                         rmsLevel = 0f
-                        if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                            statusText = if (songs.isEmpty()) "Didn't catch that — tap the mic to try again" else "Tap mic to search again"
-                        } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                            statusText = "Microphone permission is required for voice search"
-                        } else if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) {
-                            statusText = "Network error — check internet or type below"
-                        } else {
-                            statusText = "Tap the mic to speak again"
+                        // If we captured a partial transcript during Sing/Listen, still search it!
+                        val partialSaved = spokenText.trim()
+                        if ((modeOverride == "listen" || modeOverride == "sing") && partialSaved.length >= 3 &&
+                            (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        ) {
+                            performSearch(partialSaved, modeOverride)
+                            return
+                        }
+                        statusText = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                                if (songs.isEmpty()) "Didn't catch words — tap mic or try தமிழ்/EN pill" else "Tap mic to search again"
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                                "Microphone permission is required"
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                "Network error — check internet or type below"
+                            else -> "Tap the mic to speak again"
                         }
                     }
 
                     override fun onResults(results: Bundle?) {
                         isListening = false
                         rmsLevel = 0f
-                        val text = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
+                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                        val text = matches.firstOrNull()?.trim().orEmpty().ifBlank { spokenText.trim() }
                         if (text.isNotEmpty()) {
                             spokenText = text
                             typedInput = text
-                            performSearch(text)
+                            performSearch(text, modeOverride)
                         } else {
-                            statusText = "Didn't hear any words — tap the mic to try again"
+                            statusText = "Didn't hear any words — tap mic to try again"
                         }
                     }
 
@@ -335,20 +433,37 @@ fun VoiceAssistantOverlay(
                 })
                 recognizer = created
             }
+
+            val isLyricMode = modeOverride == "listen" || modeOverride == "sing"
+            val localeTag = when (langOverride) {
+                "ta-IN" -> "ta-IN"
+                "en-IN" -> "en-IN"
+                else -> Locale.getDefault().toLanguageTag()
+            }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask Isai for a song...")
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+                if (isLyricMode) {
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4000L)
+                }
+                putExtra(RecognizerIntent.EXTRA_PROMPT, if (isLyricMode) "Sing or play song lyrics…" else "Ask Isai for a song…")
             }
             sr.startListening(intent)
             isListening = true
-            statusText = "Listening..."
+            statusText = when (modeOverride) {
+                "listen" -> "Listening to music around you…"
+                "sing" -> "Sing a few lyric lines…"
+                else -> "Listening…"
+            }
         }.onFailure {
             isListening = false
             speechAvailable = false
-            statusText = "Voice recognition unavailable — type your song below"
+            statusText = "Voice recognition unavailable — type lyrics or song below"
         }
     }
 
@@ -370,9 +485,10 @@ fun VoiceAssistantOverlay(
             spokenText = ""
             typedInput = ""
             songs = emptyList()
+            hasBestMatch = false
             showSuggestions = true
             if (hasAudioPermission) {
-                startListening()
+                startListening("ask", langMode)
             } else {
                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
@@ -404,35 +520,36 @@ fun VoiceAssistantOverlay(
         exit = fadeOut(tween(180)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 5 },
         modifier = modifier,
     ) {
-        val infinite = rememberInfiniteTransition(label = "siriAura")
-        val sweepShift by infinite.animateFloat(
+        val infinite = rememberInfiniteTransition(label = "geminiAura")
+        val phase by infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(4200, easing = LinearEasing),
+                animation = tween(3800, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
-            label = "siriSweep",
+            label = "geminiPhase",
         )
         val idlePulse by infinite.animateFloat(
-            initialValue = 0.92f,
-            targetValue = 1.08f,
+            initialValue = 0.94f,
+            targetValue = 1.07f,
             animationSpec = infiniteRepeatable(
                 animation = tween(1400, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse,
             ),
-            label = "siriPulse",
+            label = "geminiPulse",
         )
         val smoothedRms by animateFloatAsState(
-            targetValue = if (isListening) (0.28f + rmsLevel * 0.72f) else 0f,
+            targetValue = if (isListening) (0.30f + rmsLevel * 0.70f) else 0f,
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "siriRms",
+            label = "geminiRms",
         )
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.56f))
+                // Light transparent glass scrim so your page shines right through!
+                .background(Color.Black.copy(alpha = 0.28f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -442,41 +559,42 @@ fun VoiceAssistantOverlay(
                     },
                 ),
         ) {
-            // Theme-matched curved inner liquid-glass rim (no rainbow boxy outline!)
-            SiriEdgeGlow(
-                active = isListening || isSearching,
-                intensity = if (isListening) 0.50f + smoothedRms * 0.45f else if (isSearching) 0.35f else 0.14f,
-                phase = sweepShift,
+            // Full mobile 4-edge Gemini-style colorful glowing border!
+            GeminiEdgeGlow(
+                active = true,
+                intensity = if (isListening) 0.78f + smoothedRms * 0.22f else if (isSearching) 0.72f else 0.45f,
+                phase = phase,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Floating Apple Intelligence-style Liquid Glass panel anchored at the TOP,
-            // curved smoothly to match rounded phone corners with zero clipped lines!
-            val cardShape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp, bottomStart = 30.dp, bottomEnd = 30.dp)
+            // True crystal-clear transparent Liquid Glass panel at top!
+            val cardShape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp, bottomStart = 30.dp, bottomEnd = 30.dp)
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
                     .fillMaxWidth()
                     .clip(cardShape)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF0A0A0E).copy(alpha = 0.88f),
-                                Color(0xFF141116).copy(alpha = 0.84f),
-                                Color(0xFF0B0A0F).copy(alpha = 0.90f),
+                                Color(0xFF0E1018).copy(alpha = 0.44f),
+                                Color(0xFF121420).copy(alpha = 0.36f),
+                                Color(0xFF0A0B12).copy(alpha = 0.46f),
                             ),
                         ),
                     )
                     .border(
-                        width = if (isListening) 1.2.dp else 0.8.dp,
-                        brush = Brush.verticalGradient(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = if (isListening) 0.46f else 0.24f),
-                                Color(0xFFFF375F).copy(alpha = if (isListening) 0.34f else 0.12f),
-                                Color.White.copy(alpha = 0.10f),
+                                Color.White.copy(alpha = 0.52f),
+                                Color(0xFF00D4FF).copy(alpha = 0.32f),
+                                Color(0xFFA855F7).copy(alpha = 0.30f),
+                                Color(0xFFFF375F).copy(alpha = 0.34f),
+                                Color.White.copy(alpha = 0.22f),
                             ),
                         ),
                         shape = cardShape,
@@ -486,46 +604,49 @@ fun VoiceAssistantOverlay(
                         indication = null,
                         onClick = {},
                     )
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
             ) {
-                // Header row: Siri glowing emblem + status + close button
+                // Header: animated Siri orb + status + Language chip + Close
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFFFF375F), Color(0xFF9F1239)),
-                                ),
-                            ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+                    IsaiMLSiriOrbIcon(active = isListening || isSearching, size = 30.dp)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = if (isListening) "Listening…" else statusText,
+                        text = if (isListening) statusText else statusText,
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
-                        color = Color.White.copy(alpha = 0.70f),
+                        color = Color.White.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(6.dp))
+                    // Compact language switcher (Auto / தமிழ் / EN) for accurate Tamil lyric capture
+                    Text(
+                        text = VOICE_LANG_OPTIONS.firstOrNull { it.first == langMode }?.second ?: "Auto",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                            .clickable {
+                                val idx = VOICE_LANG_OPTIONS.indexOfFirst { it.first == langMode }
+                                val next = VOICE_LANG_OPTIONS[(idx + 1) % VOICE_LANG_OPTIONS.size].first
+                                langMode = next
+                                if (isListening) startListening(voiceMode, next)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(28.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(Color.White.copy(alpha = 0.14f))
                             .clickable {
                                 stopListening()
                                 onDismiss()
@@ -534,22 +655,15 @@ fun VoiceAssistantOverlay(
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close",
-                            tint = Color.White.copy(alpha = 0.85f),
+                            tint = Color.White,
                             modifier = Modifier.size(16.dp),
                         )
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
-                // Prominent animated Siri orb + live transcript headline
-                val displayTranscript = spokenText.ifBlank {
-                    when (voiceMode) {
-                        "listen" -> if (isListening) "Listening to music around you…" else "Tap mic & play a song to match lyrics"
-                        "sing" -> if (isListening) "Sing or hum a few lyric lines…" else "Sing lyrics to find the exact track"
-                        else -> if (isListening) "Speak a song, artist, or mood…" else "Ask Isai to play any song."
-                    }
-                }
+                // Mode switcher pills: Voice Search | Listen & Find | Sing a Song
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -564,27 +678,48 @@ fun VoiceAssistantOverlay(
                             text = label,
                             fontSize = 11.5.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) Color(0xFF040914) else Color.White.copy(alpha = 0.78f),
+                            color = if (active) Color.White else Color.White.copy(alpha = 0.80f),
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(
-                                    if (active) Color(0xFFFF375F) else Color.White.copy(alpha = 0.09f),
+                                    if (active) {
+                                        Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFFFF375F)))
+                                    } else {
+                                        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.10f)))
+                                    },
+                                )
+                                .border(
+                                    0.6.dp,
+                                    Color.White.copy(alpha = if (active) 0.45f else 0.18f),
+                                    CircleShape,
                                 )
                                 .clickable {
                                     voiceMode = id
                                     spokenText = ""
+                                    songs = emptyList()
+                                    hasBestMatch = false
                                     statusText = when (id) {
-                                        "listen" -> "Hold near speaker — matching heard lyrics"
-                                        "sing" -> "Sing a memorable lyric line"
+                                        "listen" -> "Hold near speaker — matching lyrics…"
+                                        "sing" -> "Sing lyrics like \"Rathinamo\"…"
                                         else -> "Speak a song, language, or mood"
                                     }
-                                    if (hasAudioPermission) startListening()
+                                    if (hasAudioPermission) startListening(id, langMode)
+                                    else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
                 }
+
                 Spacer(Modifier.height(12.dp))
+
+                val displayTranscript = spokenText.ifBlank {
+                    when (voiceMode) {
+                        "listen" -> if (isListening) "Listening to song playing…" else "Tap mic & play a song to match lyrics."
+                        "sing" -> if (isListening) "Sing a lyric line (e.g. Rathinamo)…" else "Sing lyrics to find the best match."
+                        else -> if (isListening) "Speak a song, artist, or mood…" else "Ask Isai to play any song."
+                    }
+                }
                 Text(
                     text = buildAnnotatedString {
                         val words = displayTranscript.split(" ")
@@ -593,8 +728,8 @@ fun VoiceAssistantOverlay(
                             val highlight = spokenText.isNotBlank() && idx == words.lastIndex
                             withStyle(
                                 SpanStyle(
-                                    color = if (spokenText.isBlank()) Color.White.copy(alpha = 0.55f)
-                                    else if (highlight) Color(0xFFFF6B8A) else Color.White,
+                                    color = if (spokenText.isBlank()) Color.White.copy(alpha = 0.72f)
+                                    else if (highlight) Color(0xFF7DD3FC) else Color.White,
                                     fontWeight = if (spokenText.isBlank()) FontWeight.Medium else FontWeight.Bold,
                                 ),
                             ) {
@@ -602,17 +737,13 @@ fun VoiceAssistantOverlay(
                             }
                         }
                     },
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 23.sp,
-                        lineHeight = 29.sp,
-                    ),
+                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp, lineHeight = 28.sp),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
-                // Quick suggestion chips when idle
                 if (showSuggestions && songs.isEmpty() && !isSearching) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -623,67 +754,68 @@ fun VoiceAssistantOverlay(
                         VOICE_QUICK_PROMPTS.forEach { prompt ->
                             Text(
                                 text = prompt,
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
-                                color = Color.White.copy(alpha = 0.90f),
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                color = Color.White,
                                 maxLines = 1,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(percent = 50))
-                                    .background(Color.White.copy(alpha = 0.11f))
-                                    .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(percent = 50))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(percent = 50))
                                     .clickable {
                                         stopListening()
-                                        performSearch(prompt)
+                                        performSearch(prompt, if (prompt == "Rathinamo") "sing" else voiceMode)
                                     }
                                     .padding(horizontal = 13.dp, vertical = 7.dp),
                             )
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                 }
 
-                // Song results card stack (matching Siri card underneath transcript)
                 if (isSearching) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(120.dp)
+                            .height(104.dp)
                             .clip(RoundedCornerShape(22.dp))
-                            .background(Color.White.copy(alpha = 0.08f)),
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp)),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             CircularProgressIndicator(
-                                color = Color(0xFF0A84FF),
+                                color = Color(0xFF38BDF8),
                                 strokeWidth = 2.5.dp,
                                 modifier = Modifier.size(22.dp),
                             )
                             Text(
-                                text = "Finding best matches…",
+                                text = if (voiceMode == "ask") "Finding best matches…" else "Scanning lyrics for best match…",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = Color.White.copy(alpha = 0.90f),
                             )
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                 } else if (songs.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 290.dp)
                             .clip(RoundedCornerShape(22.dp))
-                            .background(Color(0xFF1A1D28).copy(alpha = 0.90f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp)),
+                            .background(Color(0xFF0E1018).copy(alpha = 0.56f))
+                            .border(0.7.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp)),
                     ) {
                         LazyColumn(
                             contentPadding = PaddingValues(vertical = 6.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            items(songs, key = { it.videoId }) { song ->
+                            itemsIndexed(songs, key = { _, s -> s.videoId }) { index, song ->
                                 VoiceSongResultRow(
                                     song = song,
+                                    isBestMatch = hasBestMatch && index == 0,
                                     onClick = {
                                         haptics.play(Haptic.Select)
                                         stopListening()
@@ -694,76 +826,68 @@ fun VoiceAssistantOverlay(
                             }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                 }
 
-                // Bottom Siri control bar: [+]  [ Ask Isai ... ]  [ Mic ]
+                // Bottom Siri glass bar: [+]  [ Ask Isai / Type lyrics ]  [ Mic ]
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    // Left circular '+' button (reset / quick prompts)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                             .clickable {
                                 haptics.play(Haptic.Select)
                                 stopListening()
                                 spokenText = ""
                                 typedInput = ""
                                 songs = emptyList()
+                                hasBestMatch = false
                                 showSuggestions = true
                                 statusText = "Tap a suggestion or speak any song"
                             },
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "New prompt",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        Icon(Icons.Rounded.Add, contentDescription = "Reset", tint = Color.White, modifier = Modifier.size(22.dp))
                     }
 
-                    // Center glass pill text field ('Ask Isai')
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
                             .clip(RoundedCornerShape(percent = 50))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(percent = 50))
+                            .background(Color.White.copy(alpha = 0.13f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(percent = 50))
                             .padding(horizontal = 16.dp),
                     ) {
                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             if (typedInput.isEmpty()) {
                                 Text(
-                                    text = "Ask Isai",
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
-                                    color = Color.White.copy(alpha = 0.55f),
+                                    text = if (voiceMode == "ask") "Ask Isai" else "Type lyrics (e.g. Rathinamo)",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             BasicTextField(
                                 value = typedInput,
                                 onValueChange = { typedInput = it },
                                 singleLine = true,
-                                textStyle = TextStyle(
-                                    color = Color.White,
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                cursorBrush = SolidColor(Color(0xFF0A84FF)),
+                                textStyle = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                                cursorBrush = SolidColor(Color(0xFF38BDF8)),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(
                                     onSearch = {
                                         keyboard?.hide()
                                         stopListening()
-                                        performSearch(typedInput)
+                                        performSearch(typedInput, voiceMode)
                                     },
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
@@ -774,20 +898,19 @@ fun VoiceAssistantOverlay(
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = "Search",
-                                tint = Color(0xFF0A84FF),
+                                tint = Color(0xFF38BDF8),
                                 modifier = Modifier
                                     .size(20.dp)
                                     .clickable {
                                         keyboard?.hide()
                                         stopListening()
-                                        performSearch(typedInput)
+                                        performSearch(typedInput, voiceMode)
                                     },
                             )
                         }
                     }
 
-                    // Right glowing animated Mic orb button
-                    val micScale = if (isListening) 1f + smoothedRms * 0.14f + (idlePulse - 1f) * 0.4f else 1f
+                    val micScale = if (isListening) 1f + smoothedRms * 0.14f + (idlePulse - 1f) * 0.35f else 1f
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -798,28 +921,23 @@ fun VoiceAssistantOverlay(
                             }
                             .clip(CircleShape)
                             .background(
-                                if (isListening) {
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFFFF375F), Color(0xFFE11D48)),
-                                    )
-                                } else {
-                                    Brush.linearGradient(
-                                        listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.10f)),
-                                    )
-                                },
+                                Brush.linearGradient(
+                                    if (isListening) listOf(Color(0xFF00D4FF), Color(0xFFA855F7), Color(0xFFFF375F))
+                                    else listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.12f)),
+                                ),
                             )
                             .border(
                                 width = 1.dp,
-                                color = if (isListening) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.24f),
+                                color = if (isListening) Color.White.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.28f),
                                 shape = CircleShape,
                             )
                             .clickable {
                                 keyboard?.hide()
                                 if (isListening) {
                                     stopListening()
-                                    if (typedInput.isNotBlank()) performSearch(typedInput)
+                                    if (typedInput.isNotBlank()) performSearch(typedInput, voiceMode)
                                 } else if (hasAudioPermission) {
-                                    startListening()
+                                    startListening(voiceMode, langMode)
                                 } else {
                                     permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }
@@ -827,7 +945,7 @@ fun VoiceAssistantOverlay(
                     ) {
                         Icon(
                             imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = if (isListening) "Stop listening" else "Speak",
+                            contentDescription = if (isListening) "Stop" else "Speak",
                             tint = Color.White,
                             modifier = Modifier.size(21.dp),
                         )
@@ -841,12 +959,16 @@ fun VoiceAssistantOverlay(
 @Composable
 private fun VoiceSongResultRow(
     song: Song,
+    isBestMatch: Boolean,
     onClick: () -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (isBestMatch) Modifier.background(Color(0xFF38BDF8).copy(alpha = 0.12f)) else Modifier,
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
@@ -861,13 +983,30 @@ private fun VoiceSongResultRow(
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = song.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = song.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isBestMatch) {
+                    Text(
+                        text = "BEST MATCH",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF04101C),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFFA855F7))),
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(2.dp))
             Text(
                 text = buildString {
@@ -878,7 +1017,7 @@ private fun VoiceSongResultRow(
                     }
                 },
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
-                color = Color.White.copy(alpha = 0.65f),
+                color = Color.White.copy(alpha = 0.72f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -889,20 +1028,25 @@ private fun VoiceSongResultRow(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF0A84FF).copy(alpha = 0.22f)),
+                .background(Color(0xFFFF375F).copy(alpha = 0.25f)),
         ) {
             Icon(
                 imageVector = Icons.Rounded.PlayArrow,
                 contentDescription = "Play",
-                tint = Color(0xFF64D2FF),
+                tint = Color.White,
                 modifier = Modifier.size(20.dp),
             )
         }
     }
 }
 
+/**
+ * Full mobile 4-edge flowing Gemini-style luminous colorful glow border.
+ * Sweeps cyan -> electric blue -> violet -> rose pink -> warm amber smoothly
+ * around all four rounded screen edges with a soft outer bloom + sharp core stroke.
+ */
 @Composable
-private fun SiriEdgeGlow(
+private fun GeminiEdgeGlow(
     active: Boolean,
     intensity: Float,
     phase: Float,
@@ -910,27 +1054,58 @@ private fun SiriEdgeGlow(
 ) {
     val alpha by animateFloatAsState(
         targetValue = if (active) intensity.coerceIn(0f, 1f) else 0f,
-        animationSpec = tween(260),
-        label = "siriEdgeAlpha",
+        animationSpec = tween(240),
+        label = "geminiEdgeAlpha",
     )
     Canvas(modifier = modifier) {
         if (alpha <= 0.01f) return@Canvas
         val w = size.width
         val h = size.height
-        val corner = 42.dp.toPx()
-        val inset = 2.dp.toPx()
+        val angle = phase * 2f * PI.toFloat()
+        val sx = w * 0.5f + cos(angle) * w * 0.55f
+        val sy = h * 0.5f + sin(angle) * h * 0.55f
+        val ex = w * 0.5f - cos(angle) * w * 0.55f
+        val ey = h * 0.5f - sin(angle) * h * 0.55f
+        val palette = listOf(
+            Color(0xFF00D4FF),
+            Color(0xFF4285F4),
+            Color(0xFF9B72CB),
+            Color(0xFFFF375F),
+            Color(0xFFFF9F0A),
+            Color(0xFF00D4FF),
+        )
+        val brush = Brush.linearGradient(
+            colors = palette.map { it.copy(alpha = alpha) },
+            start = Offset(sx, sy),
+            end = Offset(ex, ey),
+        )
+        val corner = 38.dp.toPx()
+        // Outer diffused Gemini glow bloom
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = alpha * 0.42f),
-                    Color(0xFFFF375F).copy(alpha = alpha * 0.28f),
-                    Color.Transparent,
-                ),
-            ),
-            topLeft = Offset(inset, inset),
-            size = androidx.compose.ui.geometry.Size(w - inset * 2f, h - inset * 2f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner, corner),
-            style = Stroke(width = 4.dp.toPx()),
+            brush = brush,
+            topLeft = Offset(0f, 0f),
+            size = Size(w, h),
+            cornerRadius = CornerRadius(corner, corner),
+            alpha = 0.42f,
+            style = Stroke(width = 16.dp.toPx()),
+        )
+        // Mid vibrant halo
+        drawRoundRect(
+            brush = brush,
+            topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
+            size = Size(w - 2.dp.toPx(), h - 2.dp.toPx()),
+            cornerRadius = CornerRadius(corner, corner),
+            alpha = 0.70f,
+            style = Stroke(width = 7.dp.toPx()),
+        )
+        // Crisp luminous inner edge
+        drawRoundRect(
+            brush = brush,
+            topLeft = Offset(2.dp.toPx(), 2.dp.toPx()),
+            size = Size(w - 4.dp.toPx(), h - 4.dp.toPx()),
+            cornerRadius = CornerRadius(corner, corner),
+            alpha = 0.96f,
+            style = Stroke(width = 2.5.dp.toPx()),
         )
     }
 }

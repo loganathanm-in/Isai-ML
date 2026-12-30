@@ -131,7 +131,11 @@ fun DriveBackupScreen(
                 throw e
             } catch (e: ApiException) {
                 if (e.statusCode != CommonStatusCodes.CANCELED) {
-                    connectError = e.message ?: context.getString(R.string.unknown_error)
+                    connectError = if (e.statusCode == 10) {
+                        "Google Drive OAuth isn't registered for this debug build signature yet. Use Export/Import Data in Backup & Restore for instant full backup."
+                    } else {
+                        e.message ?: context.getString(R.string.unknown_error)
+                    }
                 }
             } catch (e: Exception) {
                 connectError = e.message ?: context.getString(R.string.unknown_error)
