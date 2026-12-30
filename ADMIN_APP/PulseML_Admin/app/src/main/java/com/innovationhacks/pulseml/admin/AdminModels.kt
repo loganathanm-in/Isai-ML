@@ -111,7 +111,7 @@ data class RemoteConfig(
     val listenTogetherServer: String = "https://music.loganathanm.in",
     val emailJsServiceId: String = "",
     val previousVersionUrl: String = "",
-    val replayWrappedEnabled: Boolean = true,
+    val replayWrappedEnabled: Boolean = false,
     val replayYear: String = "2026",
     val importSpotify: Boolean = true,
     val importJioSaavn: Boolean = true,

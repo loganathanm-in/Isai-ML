@@ -869,13 +869,8 @@ private val DiscoveryInnerArrow = Color(0xFF3C1981).copy(alpha = 0.35f)
 // ---- Mood for You -------------------------------------------------------------
 
 /**
- * Apple Music's moods as they look now: a flat colour and one pale outline
- * emblem that moves. The seven Find Your Mood emblems are Apple's own — the
- * bolt strobes, the stones sway, the spiral unwinds, the star twists, the
- * rings ripple in, the dashed heart's dashes march and the heart beats, each
- * on the loop length of Apple's clip. Apple draws its other activities as
- * photographs, which this app can't use, so they get emblems in the same
- * hand instead.
+ * Isai ML's original mood & activity artwork: bold saturated backdrops with
+ * custom-crafted animated geometric line emblems unique to Isai ML.
  */
 private class MoodStyle(
     val background: Color,
@@ -885,13 +880,13 @@ private class MoodStyle(
 )
 
 private fun TopPickMood.style(): MoodStyle = when (this) {
-    TopPickMood.ENERGY -> MoodStyle(Color(0xFF1EBD38), Color(0xFFE2F6A2), 3_000, Color(0xFFE8FF9C))
-    TopPickMood.RELAX -> MoodStyle(Color(0xFF31AFF3), Color(0xFFB4E9FF), 5_600, Color(0xFFD6F3FF))
-    TopPickMood.FEELING_BLUE -> MoodStyle(Color(0xFF253AB2), Color(0xFF6CC4FF), 3_700, Color(0xFFA9DBFF))
-    TopPickMood.FEEL_GOOD -> MoodStyle(Color(0xFFF2A900), Color(0xFFFFE8A0), 4_000, Color(0xFFFFF27A))
-    TopPickMood.FOCUS -> MoodStyle(Color(0xFFF28400), Color(0xFFFFD6A4), 3_600, Color(0xFFFFE2B8))
-    TopPickMood.HEARTBREAK -> MoodStyle(Color(0xFFEA3520), Color(0xFFFFA690), 2_700, Color(0xFFFFC9BC))
-    TopPickMood.LOVE -> MoodStyle(Color(0xFFF34CA0), Color(0xFFFFB8DC), 1_700, Color(0xFFFFD0EA))
+    TopPickMood.ENERGY -> MoodStyle(Color(0xFF00B87C), Color(0xFFD6FFE8), 2_600, Color(0xFFE4FFF0))
+    TopPickMood.RELAX -> MoodStyle(Color(0xFF1F92D6), Color(0xFFC4EEFF), 5_200, Color(0xFFDDF5FF))
+    TopPickMood.FEELING_BLUE -> MoodStyle(Color(0xFF28429E), Color(0xFFA7C4FF), 3_800, Color(0xFFC9DBFF))
+    TopPickMood.FEEL_GOOD -> MoodStyle(Color(0xFFE89B00), Color(0xFFFFF0AE), 4_200, Color(0xFFFFF5C7))
+    TopPickMood.FOCUS -> MoodStyle(Color(0xFFE06518), Color(0xFFFFDFC0), 3_600, Color(0xFFFFEAD4))
+    TopPickMood.HEARTBREAK -> MoodStyle(Color(0xFFC92844), Color(0xFFFFC1CE), 3_000, Color(0xFFFFD8E0))
+    TopPickMood.LOVE -> MoodStyle(Color(0xFFD83B8E), Color(0xFFFFC6E4), 2_000, Color(0xFFFFDAEE))
     TopPickMood.AFTER_HOURS -> MoodStyle(Color(0xFF3A1F78), Color(0xFFC9B6FF), 4_500)
     TopPickMood.ALONE_TIME -> MoodStyle(Color(0xFF2C6E8C), Color(0xFFA9E2F5), 4_000)
     TopPickMood.CHILL -> MoodStyle(Color(0xFF138A86), Color(0xFFA6F0E6), 5_000)
@@ -1089,92 +1084,188 @@ private fun DrawScope.drawEmblem(
     val segment = cache.segment
     when (mood) {
         TopPickMood.ENERGY -> {
-            val path = cache.outline(size) { bolt(it, f) }
-            // Every loop the bolt flickers: an echo jumps out to either side
-            // of it and fades, like a strobe.
-            val t = (phase - 0.28f) / 0.26f
-            val flash = if (t in 0f..1f) sin(PI.toFloat() * t) else 0f
-            if (flash > 0f) {
-                translate(left = side * 0.07f * flash) { drawPath(path, color.copy(alpha = 0.55f * flash), style = stroke) }
-                translate(left = -side * 0.05f * flash) { drawPath(path, color.copy(alpha = 0.35f * flash), style = stroke) }
+            // Original Isai ML emblem: rising velocity equalizer bars + forward surge chevron.
+            val bars = listOf(
+                Triple(0.20f, 0.42f, 0.0f),
+                Triple(0.35f, 0.66f, 0.2f),
+                Triple(0.50f, 0.82f, 0.4f),
+                Triple(0.65f, 0.56f, 0.6f),
+            )
+            bars.forEach { (bx, baseH, offset) ->
+                val boost = 0.82f + 0.18f * (0.5f + 0.5f * wave(phase, offset))
+                val h = baseH * boost
+                val topY = 0.82f - h
+                drawLine(color, f.at(bx, 0.82f), f.at(bx, topY), stroke.width * 1.45f, StrokeCap.Round)
             }
+            val nudge = 0.04f * (0.5f + 0.5f * wave(phase, 0.15f))
+            path.reset()
+            path.moveTo(f.x(0.71f + nudge), f.y(0.24f))
+            path.lineTo(f.x(0.87f + nudge), f.y(0.46f))
+            path.lineTo(f.x(0.71f + nudge), f.y(0.68f))
             drawPath(path, color, style = stroke)
+            // Subtle accent arrow tip at top left
+            drawLine(color.copy(alpha = 0.7f), f.at(0.18f, 0.24f), f.at(0.38f, 0.24f), stroke.width, StrokeCap.Round)
+            drawLine(color.copy(alpha = 0.7f), f.at(0.28f, 0.14f), f.at(0.38f, 0.24f), stroke.width, StrokeCap.Round)
         }
         TopPickMood.RELAX -> {
-            // Three stones, balanced and swaying a little out of step.
-            val stones = listOf(
-                Triple(0.17f, 0.44f, 0.18f),
-                Triple(0.38f, 0.68f, 0.28f),
-                Triple(0.66f, 0.84f, 0.36f),
+            // Original Isai ML emblem: serene horizon sun arc above layered drifting ocean waves.
+            val breathe = 0.025f * wave(phase, 0f)
+            drawArc(
+                color = color,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = f.at(0.28f, 0.24f - breathe),
+                size = Size(side * 0.44f, side * 0.44f),
+                style = stroke,
             )
-            stones.forEachIndexed { index, (cy, width, height) ->
-                val sway = wave(phase, index * 0.22f)
-                val center = Offset(f.x(0.5f + 0.015f * sway), f.y(cy))
-                rotate(degrees = 4f * sway, pivot = center) {
-                    drawOval(
+            // Gentle radiating breath dots above the horizon sun
+            listOf(0.50f to 0.12f, 0.27f to 0.20f, 0.73f to 0.20f).forEachIndexed { idx, (dx, dy) ->
+                val a = 0.45f + 0.55f * (0.5f + 0.5f * wave(phase, idx * 0.3f))
+                drawCircle(color.copy(alpha = a), radius = stroke.width * 0.85f, center = f.at(dx, dy - breathe * 0.6f))
+            }
+            // Three layered calm sound-ocean waves
+            listOf(0.54f, 0.68f, 0.82f).forEachIndexed { row, wy ->
+                path.reset()
+                val shift = phase * TAU + row * 1.15f
+                val amp = 0.042f - row * 0.008f
+                val steps = 28
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val px = 0.10f + 0.80f * t
+                    val py = wy + amp * sin(t * TAU * 1.5f + shift)
+                    if (i == 0) path.moveTo(f.x(px), f.y(py)) else path.lineTo(f.x(px), f.y(py))
+                }
+                drawPath(path, color.copy(alpha = 1f - row * 0.18f), style = stroke)
+            }
+        }
+        TopPickMood.FEELING_BLUE -> {
+            // Original Isai ML emblem: minimalist rounded cloud outline with angled raindrop ribbons.
+            val drift = 0.018f * wave(phase, 0f)
+            path.reset()
+            path.moveTo(f.x(0.24f + drift), f.y(0.49f))
+            path.cubicTo(f.x(0.11f + drift), f.y(0.49f), f.x(0.11f + drift), f.y(0.30f), f.x(0.26f + drift), f.y(0.29f))
+            path.cubicTo(f.x(0.30f + drift), f.y(0.13f), f.x(0.54f + drift), f.y(0.12f), f.x(0.60f + drift), f.y(0.25f))
+            path.cubicTo(f.x(0.69f + drift), f.y(0.20f), f.x(0.84f + drift), f.y(0.26f), f.x(0.83f + drift), f.y(0.39f))
+            path.cubicTo(f.x(0.89f + drift), f.y(0.42f), f.x(0.86f + drift), f.y(0.49f), f.x(0.76f + drift), f.y(0.49f))
+            path.close()
+            drawPath(path, color, style = stroke)
+            // Soft diagonal rain ribbons falling smoothly underneath
+            listOf(0.30f, 0.46f, 0.62f, 0.74f).forEachIndexed { i, rx ->
+                val drop = (phase + i * 0.25f) % 1f
+                val startY = 0.56f + drop * 0.18f
+                val len = 0.14f
+                val alpha = sin(drop * PI.toFloat()).coerceIn(0.2f, 1f)
+                drawLine(
+                    color = color.copy(alpha = alpha),
+                    start = f.at(rx, startY),
+                    end = f.at(rx - 0.06f, startY + len),
+                    strokeWidth = stroke.width,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+        TopPickMood.FEEL_GOOD -> {
+            // Original Isai ML emblem: joyful radiant sunrise dial with geometric rounded rays.
+            val spin = phase * 45f
+            val rInner = side * 0.22f
+            drawCircle(color, radius = rInner, center = f.center, style = stroke)
+            // Warm smiling soundwave arc inside the sun core
+            drawArc(
+                color = color,
+                startAngle = 22f,
+                sweepAngle = 136f,
+                useCenter = false,
+                topLeft = f.at(0.38f, 0.39f),
+                size = Size(side * 0.24f, side * 0.21f),
+                style = stroke,
+            )
+            // Eight rhythmic sun rays alternating long and short
+            rotate(spin, f.center) {
+                for (i in 0 until 8) {
+                    val angle = i * (TAU / 8f)
+                    val lenStart = 0.31f
+                    val lenEnd = if (i % 2 == 0) 0.45f else 0.39f
+                    drawLine(
                         color = color,
-                        topLeft = Offset(center.x - side * width / 2f, center.y - side * height / 2f),
-                        size = Size(side * width, side * height),
-                        style = stroke,
+                        start = Offset(f.center.x + side * lenStart * cos(angle), f.center.y + side * lenStart * sin(angle)),
+                        end = Offset(f.center.x + side * lenEnd * cos(angle), f.center.y + side * lenEnd * sin(angle)),
+                        strokeWidth = stroke.width * 1.15f,
+                        cap = StrokeCap.Round,
                     )
                 }
             }
         }
-        TopPickMood.FEELING_BLUE -> {
-            cache.outline(size, measured = true) { spiral(it, f) }
-            val length = cache.length
-            // Whole, then unwinding from the top, then drawn back in.
-            val from: Float
-            val to: Float
-            when {
-                phase < 0.35f -> { from = 0f; to = length }
-                phase < 0.8f -> { from = length * easeInOut((phase - 0.35f) / 0.45f); to = length }
-                else -> { from = 0f; to = length * easeInOut((phase - 0.8f) / 0.2f) }
-            }
-            segment.reset()
-            if (to > from) cache.measure.getSegment(from, to, segment, true)
-            drawPath(segment, color, style = stroke)
-        }
-        TopPickMood.FEEL_GOOD -> {
-            val path = cache.outline(size) { star(it, f) }
-            val pulse = 0.9f + 0.1f * (0.5f + 0.5f * cos(TAU * phase))
-            withTransform({
-                rotate(8f * wave(phase, 0f), f.center)
-                scale(pulse, pulse, f.center)
-            }) { drawPath(path, color, style = stroke) }
-        }
         TopPickMood.FOCUS -> {
-            // Rings drawn in toward the centre: each one shrinks, the innermost
-            // fades away and a new one fades in at the edge.
-            for (i in 0 until 4) {
-                val share = (i + 1 - phase) / 4
-                drawCircle(color.copy(alpha = edgeFade(share)), radius = side * 0.5f * share, center = f.center, style = stroke)
-            }
+            // Original Isai ML emblem: precision viewfinder brackets framing a steady sound diamond.
+            val pad = 0.14f
+            val arm = 0.18f
+            val breath = 0.018f * wave(phase, 0f)
+            val lo = pad + breath
+            val hi = 1f - pad - breath
+            // Four crisp corner framing brackets
+            path.reset()
+            path.moveTo(f.x(lo), f.y(lo + arm)); path.lineTo(f.x(lo), f.y(lo)); path.lineTo(f.x(lo + arm), f.y(lo))
+            path.moveTo(f.x(hi - arm), f.y(lo)); path.lineTo(f.x(hi), f.y(lo)); path.lineTo(f.x(hi), f.y(lo + arm))
+            path.moveTo(f.x(lo), f.y(hi - arm)); path.lineTo(f.x(lo), f.y(hi)); path.lineTo(f.x(lo + arm), f.y(hi))
+            path.moveTo(f.x(hi - arm), f.y(hi)); path.lineTo(f.x(hi), f.y(hi)); path.lineTo(f.x(hi), f.y(hi - arm))
+            drawPath(path, color, style = stroke)
+            // Centered geometric focus diamond + steady core dot
+            val d = 0.21f - 0.015f * wave(phase, 0.5f)
+            path.reset()
+            path.moveTo(f.x(0.5f), f.y(0.5f - d))
+            path.lineTo(f.x(0.5f + d), f.y(0.5f))
+            path.lineTo(f.x(0.5f), f.y(0.5f + d))
+            path.lineTo(f.x(0.5f - d), f.y(0.5f))
+            path.close()
+            drawPath(path, color, style = stroke)
+            drawCircle(color, radius = side * 0.045f, center = f.center)
         }
         TopPickMood.HEARTBREAK -> {
-            val path = cache.outline(size) { heart(it, f) }
-            val dash = side * 0.075f
-            val gap = side * 0.055f
-            drawPath(
-                path,
-                color,
-                style = Stroke(
-                    width = stroke.width,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, gap), -phase * (dash + gap) * 2f),
-                ),
-            )
+            // Original Isai ML emblem: split geometric two-half heart gently separating with a spark gap.
+            val split = 0.024f + 0.018f * (0.5f + 0.5f * wave(phase, 0f))
+            // Left half
+            path.reset()
+            path.moveTo(f.x(0.49f - split), f.y(0.86f))
+            path.cubicTo(f.x(0.14f - split), f.y(0.62f), f.x(0.10f - split), f.y(0.28f), f.x(0.32f - split), f.y(0.20f))
+            path.cubicTo(f.x(0.42f - split), f.y(0.17f), f.x(0.48f - split), f.y(0.24f), f.x(0.50f - split), f.y(0.31f))
+            path.lineTo(f.x(0.43f - split), f.y(0.46f))
+            path.lineTo(f.x(0.53f - split), f.y(0.58f))
+            path.lineTo(f.x(0.47f - split), f.y(0.73f))
+            path.close()
+            drawPath(path, color, style = stroke)
+            // Right half
+            path.reset()
+            path.moveTo(f.x(0.51f + split), f.y(0.86f))
+            path.cubicTo(f.x(0.86f + split), f.y(0.62f), f.x(0.90f + split), f.y(0.28f), f.x(0.68f + split), f.y(0.20f))
+            path.cubicTo(f.x(0.58f + split), f.y(0.17f), f.x(0.52f + split), f.y(0.24f), f.x(0.50f + split), f.y(0.31f))
+            path.lineTo(f.x(0.43f + split), f.y(0.46f))
+            path.lineTo(f.x(0.53f + split), f.y(0.58f))
+            path.lineTo(f.x(0.47f + split), f.y(0.73f))
+            path.close()
+            drawPath(path, color, style = stroke)
         }
         TopPickMood.LOVE -> {
-            val path = cache.outline(size) { heart(it, f) }
-            // Lub-dub: two quick swells, then rest.
-            fun bump(at: Float): Float {
-                val d = (phase - at) / 0.06f
-                return exp(-d * d)
+            // Original Isai ML emblem: intertwined twin ribbon circles forming a modern harmonic pulse.
+            val pulse = 1f + 0.055f * (0.5f + 0.5f * wave(phase, 0f))
+            scale(pulse, pulse, f.center) {
+                // Soft outer diagonal ribbons meeting cleanly as twin rings + tiny spark heart center
+                drawCircle(color, radius = side * 0.25f, center = f.at(0.37f, 0.50f), style = stroke)
+                drawCircle(color.copy(alpha = 0.85f), radius = side * 0.25f, center = f.at(0.63f, 0.50f), style = stroke)
+                // Clean small musical pulse accent above the overlap
+                drawLine(color, f.at(0.50f, 0.14f), f.at(0.50f, 0.23f), stroke.width, StrokeCap.Round)
+                drawLine(color.copy(alpha = 0.7f), f.at(0.40f, 0.17f), f.at(0.44f, 0.24f), stroke.width, StrokeCap.Round)
+                drawLine(color.copy(alpha = 0.7f), f.at(0.60f, 0.17f), f.at(0.56f, 0.24f), stroke.width, StrokeCap.Round)
+                // Small horizontal pulse trace inside overlap
+                path.reset()
+                path.moveTo(f.x(0.36f), f.y(0.50f))
+                path.lineTo(f.x(0.44f), f.y(0.50f))
+                path.lineTo(f.x(0.48f), f.y(0.40f))
+                path.lineTo(f.x(0.52f), f.y(0.60f))
+                path.lineTo(f.x(0.56f), f.y(0.50f))
+                path.lineTo(f.x(0.64f), f.y(0.50f))
+                drawPath(path, color, style = stroke)
             }
-            val beat = 1f + 0.07f * (bump(0.15f) + 0.7f * bump(0.38f))
-            scale(beat, beat, f.center) { drawPath(path, color, style = stroke) }
         }
         TopPickMood.AFTER_HOURS -> {
             drawPath(cache.outline(size) { crescent(it, f, 0.42f, 0.52f, 0.34f) }, color, style = stroke)

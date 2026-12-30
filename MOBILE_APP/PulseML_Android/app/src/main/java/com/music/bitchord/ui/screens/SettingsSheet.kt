@@ -15,6 +15,14 @@ import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -2302,54 +2310,115 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                        .padding(start = ROW_INSET, end = ROW_INSET, top = 4.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     AppIcon.entries.forEach { option ->
                         val selected = option == selectedIcon
+                        val isPixelCircle = option.name.startsWith("Pixel")
+                        val previewShape = if (isPixelCircle) CircleShape else RoundedCornerShape(16.dp)
+                        val iconInteraction = remember { MutableInteractionSource() }
+                        val iconPressed by iconInteraction.collectIsPressedAsState()
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (iconPressed) 0.92f else 1f,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "appIconScale",
+                        )
                         Column(
                             modifier = Modifier
                                 .width(84.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable {
+                                .clickable(
+                                    interactionSource = iconInteraction,
+                                    indication = null,
+                                ) {
                                     selectedIcon = option
                                     AppIcon.apply(context, option)
+                                    Toast.makeText(
+                                        context,
+                                        "App icon updated to ${context.getString(option.labelRes)}",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 6.dp, horizontal = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            // A glass foreground holds the finished icon in its own shape on the
-                            // central 72 of 108 dp: scaled 1.5× it fills the tile as designed.
-                            // Only the default goes through an adaptive mask.
+                            val accentBlue = Color(0xFF0A84FF)
                             val preview = option.previewRes
-                            if (preview == null) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        android.widget.ImageView(ctx).apply { setImageResource(option.iconRes) }
-                                    },
-                                    modifier = Modifier
-                                        .size(68.dp)
-                                        .clip(RoundedCornerShape(22.dp)),
-                                )
-                            } else {
-                                Image(
-                                    painter = painterResource(preview),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .size(68.dp)
-                                        .scale(1.5f),
-                                )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(70.dp)
+                                    .clip(previewShape)
+                                    .then(
+                                        if (selected) {
+                                            Modifier.border(2.5.dp, accentBlue, previewShape)
+                                        } else {
+                                            Modifier.border(
+                                                0.75.dp,
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                                previewShape,
+                                            )
+                                        },
+                                    )
+                                    .padding(if (selected) 3.dp else 1.dp),
+                            ) {
+                                if (preview == null) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            android.widget.ImageView(ctx).apply {
+                                                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                                                setImageResource(option.iconRes)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(previewShape),
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(preview),
+                                        contentDescription = stringResource(option.labelRes),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(previewShape),
+                                    )
+                                }
+                                if (selected) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(accentBlue)
+                                            .border(1.5.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                                    ) {
+                                        Icon(
+                                            imageVector = SfIcons.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                    }
+                                }
                             }
                             Text(
                                 text = stringResource(option.labelRes),
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) MaterialTheme.colorScheme.primary
+                                color = if (selected) accentBlue
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(top = 6.dp),
+                                modifier = Modifier.padding(top = 7.dp),
                             )
                         }
                     }
@@ -2407,39 +2476,62 @@ fun SettingsScreen(
                 },
             )
         }
-        Text(
-            text = buildAnnotatedString {
-                append("Isai ML $version  ")
-                val linkStyles = TextLinkStyles(
-                    style = SpanStyle(
-                        color = MaterialTheme.colorScheme.primary,
-                        textDecoration = TextDecoration.Underline,
-                    ),
-                )
-                withLink(LinkAnnotation.Url("https://github.com/lokeshloki65/IsaiML", linkStyles)) {
-                    append("GitHub")
-                }
-                append("  ")
-                withLink(LinkAnnotation.Url("https://music.loganathanm.in", linkStyles)) {
-                    append("Website")
-                }
-                append("  ")
-                withLink(LinkAnnotation.Url("https://instagram.com/loki.uiux", linkStyles)) {
-                    append("Instagram")
-                }
-                append("  ")
-                withLink(LinkAnnotation.Url("https://innovationhacks.in", linkStyles)) {
-                    append("Innovation Hacks")
-                }
-                append("\nBuilt by Lokesh M (@loki.uiux) & Loganathan · Innovation Hacks")
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
+        val buildNumber = remember(context) {
+            runCatching {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            }.getOrNull() ?: com.music.bitchord.BuildConfig.VERSION_CODE.toLong()
+        }
+        val linkColor = Color(0xFF0A84FF)
+        val linkStyles = TextLinkStyles(
+            style = SpanStyle(
+                color = linkColor,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 24.dp, bottom = 8.dp),
-        )
+                .padding(top = 28.dp, bottom = 18.dp, start = 20.dp, end = 20.dp),
+        ) {
+            Text(
+                text = "Isai ML v$version (Build $buildNumber)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                SettingsFooterLinkChip("GitHub", "https://github.com/loganathanm-in/Isai-ML")
+                SettingsFooterLinkChip("Website", "https://music.loganathanm.in/")
+                SettingsFooterLinkChip("Instagram", "https://www.instagram.com/loki.uiux?avpt=MWlrNXRhYXIxOXh4OQ==")
+                SettingsFooterLinkChip("Instagram", "https://www.instagram.com/loga.ml?gwpx=MW50dTE1YnQ0MjRlYw==")
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = buildAnnotatedString {
+                    append("Built by ")
+                    withLink(LinkAnnotation.Url("https://www.lokeshloki.in/", linkStyles)) {
+                        append("Lokesh M")
+                    }
+                    append(" & ")
+                    withLink(LinkAnnotation.Url("https://www.loganathanm.in/", linkStyles)) {
+                        append("Loganathan M")
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
         }
     }
 
@@ -2916,10 +3008,10 @@ private fun bitPerfectSubtitle(mode: BitPerfectMode, status: BitPerfectOutput.St
 
 // ---- Building blocks --------------------------------------------------------
 
-internal val GroupShape = RoundedCornerShape(14.dp)
+internal val GroupShape = RoundedCornerShape(18.dp)
 internal val GROUP_INSET = 16.dp
-internal val ROW_INSET = 16.dp
-internal val ICON_SIZE = 22.dp
+internal val ROW_INSET = 14.dp
+internal val ICON_SIZE = 29.dp
 internal val ICON_GAP = 14.dp
 
 /** Where a row's text starts — dividers are inset to match, as on iOS. */
@@ -3056,18 +3148,22 @@ internal fun SettingsGroup(
     header: String? = null,
     footer: String? = null,
     /** Room above the card, where there is no [header] to provide it. */
-    topSpacing: Dp = 26.dp,
+    topSpacing: Dp = 22.dp,
     content: @Composable () -> Unit,
 ) {
     if (header != null) {
         Text(
             text = header.uppercase(Locale.ROOT),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.5.sp,
+                letterSpacing = 0.85.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f),
             modifier = Modifier.padding(
-                start = GROUP_INSET + 4.dp,
+                start = GROUP_INSET + 10.dp,
                 end = GROUP_INSET,
-                top = 26.dp,
+                top = 22.dp,
                 bottom = 8.dp,
             ),
         )
@@ -3079,18 +3175,23 @@ internal fun SettingsGroup(
             .fillMaxWidth()
             .padding(horizontal = GROUP_INSET)
             .clip(GroupShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
+            .border(
+                width = 0.6.dp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f),
+                shape = GroupShape,
+            ),
     ) {
         content()
     }
     if (footer != null) {
         Text(
             text = footer,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(
-                start = GROUP_INSET + 4.dp,
-                end = GROUP_INSET + 4.dp,
+                start = GROUP_INSET + 10.dp,
+                end = GROUP_INSET + 10.dp,
                 top = 8.dp,
             ),
         )
@@ -3100,10 +3201,127 @@ internal fun SettingsGroup(
 @Composable
 internal fun RowDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(start = TEXT_INSET),
+        modifier = Modifier.padding(start = TEXT_INSET, end = ROW_INSET),
         thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outline,
+        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f),
     )
+}
+
+@Composable
+private fun SettingsFooterLinkChip(label: String, url: String) {
+    val context = LocalContext.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "footerChipScale",
+    )
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+        color = Color(0xFF0A84FF),
+        maxLines = 1,
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(percent = 50))
+            .background(Color(0xFF0A84FF).copy(alpha = 0.13f))
+            .border(0.6.dp, Color(0xFF0A84FF).copy(alpha = 0.28f), RoundedCornerShape(percent = 50))
+            .clickable(interactionSource = interaction, indication = null) {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}
+
+/** Authentic iOS-style rounded-square gradient badge framing a crisp white glyph. */
+@Composable
+internal fun IosIconBadge(
+    topColor: Color,
+    bottomColor: Color,
+    icon: ImageVector? = null,
+    painter: Painter? = null,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(ICON_SIZE)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
+            .border(0.5.dp, Color.White.copy(alpha = 0.22f), shape),
+    ) {
+        if (painter != null) {
+            Icon(
+                painter = painter,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(17.dp),
+            )
+        } else if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+    }
+}
+
+private fun iosBadgeColors(icon: ImageVector?, title: String): Pair<Color, Color> = when (icon) {
+    SfIcons.Person, SfIcons.SwitchAccount -> Color(0xFF5AC8FA) to Color(0xFF007AFF)
+    SfIcons.Groups -> Color(0xFFFF6482) to Color(0xFFE0284F)
+    SfIcons.Extension -> Color(0xFFBF5AF2) to Color(0xFF8944AB)
+    SfIcons.Wifi -> Color(0xFF34C7F8) to Color(0xFF007AFF)
+    SfIcons.SignalCellularAlt -> Color(0xFF30D158) to Color(0xFF248A3D)
+    SfIcons.Download, SfIcons.Downloaded, SfIcons.FileDownload -> Color(0xFF32ADE6) to Color(0xFF0071E3)
+    SfIcons.PlayCircle, SfIcons.MusicNote -> Color(0xFFFF5A76) to Color(0xFFFF2D55)
+    SfIcons.Video, SfIcons.MotionPhotosOff -> Color(0xFFAF52DE) to Color(0xFF5E5CE6)
+    SfIcons.Appearance, SfIcons.Draw, SfIcons.Gradient -> Color(0xFFFF85C0) to Color(0xFFFF375F)
+    SfIcons.Lock -> Color(0xFF64D2FF) to Color(0xFF0A84FF)
+    SfIcons.Performance, SfIcons.FrameRate -> Color(0xFFFF9F0A) to Color(0xFFFF6B00)
+    SfIcons.LibraryMusic, SfIcons.Folder -> Color(0xFFFF6F61) to Color(0xFFE53935)
+    SfIcons.Storage -> Color(0xFF8E8E93) to Color(0xFF48484A)
+    SfIcons.Dns, SfIcons.Cloud, SfIcons.CloudUpload, SfIcons.CloudDone -> Color(0xFF5E5CE6) to Color(0xFF3634A3)
+    SfIcons.YourData, SfIcons.History, SfIcons.Clock -> Color(0xFF32D74B) to Color(0xFF0F9D58)
+    SfIcons.Miscellaneous, SfIcons.Apps, SfIcons.Tune -> Color(0xFF98989D) to Color(0xFF545458)
+    SfIcons.Language, SfIcons.Translate -> Color(0xFF40C8E0) to Color(0xFF007AFF)
+    SfIcons.Watch -> Color(0xFF3A3A3C) to Color(0xFF1C1C1E)
+    SfIcons.GraphicEq, SfIcons.Waves, SfIcons.SurroundSound -> Color(0xFFFF375F) to Color(0xFFBF2654)
+    SfIcons.AutoAwesome, SfIcons.Star -> Color(0xFFFFD60A) to Color(0xFFFF9500)
+    SfIcons.Brightness -> Color(0xFFFFB340) to Color(0xFFFF7A00)
+    SfIcons.BlurOn, SfIcons.BlurOff -> Color(0xFF64D2FF) to Color(0xFF30B0C7)
+    SfIcons.Animation, SfIcons.SmartButton -> Color(0xFFBF5AF2) to Color(0xFF5E5CE6)
+    SfIcons.Font -> Color(0xFF6E7FF3) to Color(0xFF3F51B5)
+    SfIcons.VolumeUp, SfIcons.VolumeOff, SfIcons.MusicOff -> Color(0xFFFF5E3A) to Color(0xFFFF2A68)
+    SfIcons.MusicMicrophone -> Color(0xFFFF453A) to Color(0xFFC62828)
+    SfIcons.Usb, BitChordIcons.BluetoothBroadcast -> Color(0xFF0A84FF) to Color(0xFF0051B3)
+    SfIcons.DeleteSweep -> Color(0xFFFF6961) to Color(0xFFD32F2F)
+    SfIcons.Cached, SfIcons.FileUpload -> Color(0xFF30D158) to Color(0xFF00A86B)
+    SfIcons.FilterAlt, SfIcons.VisibilityOff, SfIcons.WebAssetOff -> Color(0xFF8E8E93) to Color(0xFF636366)
+    SfIcons.BarChart -> Color(0xFF34C759) to Color(0xFF0D9488)
+    SfIcons.SleepTimer -> Color(0xFF5E5CE6) to Color(0xFF2E1A6B)
+    SfIcons.PlaylistPlay -> Color(0xFFFF6482) to Color(0xFFD81B60)
+    SfIcons.LocalOffer, SfIcons.DragHandle, SfIcons.Fullscreen -> Color(0xFFFF9F0A) to Color(0xFFD97706)
+    else -> when {
+        title.contains("PC", ignoreCase = true) || title.contains("Connect", ignoreCase = true) ->
+            Color(0xFF30D158) to Color(0xFF1F9D55)
+        title.contains("Dolby", ignoreCase = true) ->
+            Color(0xFF3A3A3C) to Color(0xFF0E0E10)
+        title.contains("Theme", ignoreCase = true) ->
+            Color(0xFF5E5CE6) to Color(0xFF3634A3)
+        else -> Color(0xFF0A84FF) to Color(0xFF0055D4)
+    }
 }
 
 /**
@@ -3157,31 +3375,42 @@ internal fun SettingsRow(
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val rowInteraction = remember { MutableInteractionSource() }
+    val rowPressed by rowInteraction.collectIsPressedAsState()
+    val rowScale by animateFloatAsState(
+        targetValue = if (rowPressed && onClick != null && enabled) 0.985f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "settingsRowScale",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .graphicsLayer {
+                scaleX = rowScale
+                scaleY = rowScale
+            }
+            .then(
+                if (onClick != null && enabled) {
+                    Modifier.clickable(
+                        interactionSource = rowInteraction,
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else Modifier,
+            )
             .alpha(if (enabled) 1f else 0.45f)
-            .heightIn(min = 52.dp)
-            .padding(horizontal = ROW_INSET, vertical = 12.dp),
+            .heightIn(min = 54.dp)
+            .padding(horizontal = ROW_INSET, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (iconContent != null) {
             iconContent()
         } else if (iconPainter != null) {
-            Icon(
-                painter = iconPainter,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.size(ICON_SIZE),
-            )
+            val (top, bottom) = iosBadgeColors(null, title)
+            IosIconBadge(topColor = top, bottomColor = bottom, painter = iconPainter)
         } else if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.size(ICON_SIZE),
-            )
+            val (top, bottom) = iosBadgeColors(icon, title)
+            IosIconBadge(topColor = top, bottomColor = bottom, icon = icon)
         }
         Spacer(Modifier.width(ICON_GAP))
         Column(Modifier.weight(1f)) {
@@ -3343,12 +3572,8 @@ internal fun SliderRow(
     )
     Column(Modifier.padding(start = ROW_INSET, end = ROW_INSET, top = 12.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.size(ICON_SIZE),
-            )
+            val (top, bottom) = iosBadgeColors(icon, title)
+            IosIconBadge(topColor = top, bottomColor = bottom, icon = icon)
             Spacer(Modifier.width(ICON_GAP))
             Column(Modifier.weight(1f)) {
                 Text(

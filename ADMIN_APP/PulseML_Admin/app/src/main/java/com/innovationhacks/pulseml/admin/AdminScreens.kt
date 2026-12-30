@@ -754,7 +754,7 @@ fun RemoteTab(
                     OutlinedTextField(r.emailJsServiceId, { r = r.copy(emailJsServiceId = it) }, label = { Text("EmailJS Service ID (service_xxxxxx)") }, singleLine = true, colors = fieldColors(), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(r.previousVersionUrl, { r = r.copy(previousVersionUrl = it) }, label = { Text("Old Version APK Link (Switch to Old)") }, singleLine = true, colors = fieldColors(), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { ToggleRow("Replay Wrapped", r.replayWrappedEnabled) { r = r.copy(replayWrappedEnabled = it) } }
+                        Box(Modifier.weight(1f)) { ToggleRow("Show REPLAY'26 on Home", r.replayWrappedEnabled) { r = r.copy(replayWrappedEnabled = it) } }
                         OutlinedTextField(r.replayYear, { r = it.filter(Char::isDigit).take(4).let { y -> r.copy(replayYear = y) } }, label = { Text("Year") }, singleLine = true, colors = fieldColors(), shape = RoundedCornerShape(14.dp), modifier = Modifier.width(92.dp))
                     }
                     ToggleRow("Import from Spotify", r.importSpotify) { r = r.copy(importSpotify = it) }

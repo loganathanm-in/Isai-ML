@@ -232,6 +232,48 @@ object BitChordIcons {
         )
     }
 
+    /**
+     * Voice assistant tab glyph: crisp Siri-inspired flowing orb/mic waveform
+     * balanced optically with [Home], [TabExplore], [TabLibrary] and [TabSearch].
+     */
+    val TabVoice: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "bc_tab_voice",
+            defaultWidth = 24.dp, defaultHeight = 24.dp,
+            viewportWidth = 24f, viewportHeight = 24f,
+        ).apply {
+            // Solid center mic capsule + crisp rounded cradle & stem
+            path(fill = stroke) {
+                moveTo(9.2f, 6.2f)
+                arcToRelative(2.8f, 2.8f, 0f, isMoreThanHalf = false, isPositiveArc = true, 5.6f, 0f)
+                lineTo(14.8f, 11.4f)
+                arcToRelative(2.8f, 2.8f, 0f, isMoreThanHalf = false, isPositiveArc = true, -5.6f, 0f)
+                close()
+            }
+            path(
+                stroke = stroke,
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // Mic cradle arc
+                moveTo(6.4f, 11.2f)
+                curveTo(6.4f, 14.7f, 8.9f, 17.2f, 12f, 17.2f)
+                curveTo(15.1f, 17.2f, 17.6f, 14.7f, 17.6f, 11.2f)
+                // Stem & base
+                moveTo(12f, 17.2f)
+                lineTo(12f, 20.1f)
+                moveTo(9.1f, 20.1f)
+                lineTo(14.9f, 20.1f)
+                // Left & right Siri-style live voice wave bars
+                moveTo(2.8f, 9.2f)
+                lineTo(2.8f, 12.8f)
+                moveTo(21.2f, 9.2f)
+                lineTo(21.2f, 12.8f)
+            }
+        }.build()
+    }
+
     val TabRadio: ImageVector by lazy {
         ImageVector.Builder(
             name = "bc_tab_radio",

@@ -282,7 +282,7 @@ object AdminRepository {
                 listenTogetherServer = remoteFields?.str("partyServerUrl") ?: "https://music.loganathanm.in",
                 emailJsServiceId = flags?.str("emailJsServiceId").orEmpty(),
                 previousVersionUrl = flags?.str("previousVersionUrl").orEmpty().ifBlank { updateFields?.str("releaseUrl").orEmpty() },
-                replayWrappedEnabled = flags?.bool("replayWrappedEnabled") ?: true,
+                replayWrappedEnabled = flags?.bool("replayWrappedEnabled") ?: false,
                 replayYear = flags?.str("replayYear") ?: "2026",
                 importSpotify = flags?.bool("importSpotify") ?: true,
                 importJioSaavn = flags?.bool("importJioSaavn") ?: true,

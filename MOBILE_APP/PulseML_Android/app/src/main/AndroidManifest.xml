@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Siri-style voice search inside Isai ML. Asked only when Voice is tapped. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Tells Wi-Fi from mobile data, so the matching quality ceiling applies. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -70,9 +72,12 @@
         android:name="android.permission.READ_PHONE_STATE"
         tools:node="remove" />
 
-    <!-- Android Auto's car-connection provider: whether the phone is in a car. See PlaybackService.inCar. -->
+    <!-- Android Auto's car-connection provider and speech recognition service visibility. -->
     <queries>
         <provider android:authorities="androidx.car.app.connection" />
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <application

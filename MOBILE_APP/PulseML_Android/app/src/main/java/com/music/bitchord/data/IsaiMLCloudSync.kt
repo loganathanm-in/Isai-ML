@@ -70,7 +70,7 @@ data class RemoteFlagsState(
     val partyServerUrl: String = "https://music.loganathanm.in",
     val emailJsServiceId: String = "",
     val previousVersionUrl: String = "",
-    val replayWrappedEnabled: Boolean = true,
+    val replayWrappedEnabled: Boolean = false,
     val replayYear: String = "2026",
 )
 
@@ -305,7 +305,7 @@ object IsaiMLCloudSync {
                 partyServerUrl = f.str("partyServerUrl") ?: "https://music.loganathanm.in",
                 emailJsServiceId = svc,
                 previousVersionUrl = prev,
-                replayWrappedEnabled = fl?.bool("replayWrappedEnabled") ?: true,
+                replayWrappedEnabled = fl?.bool("replayWrappedEnabled") ?: false,
                 replayYear = fl?.str("replayYear") ?: "2026",
             )
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

@@ -142,6 +142,7 @@ import com.music.bitchord.ui.components.IsaiMLFestivalOverlay
 import com.music.bitchord.ui.components.IsaiMLListeningPulseCard
 import com.music.bitchord.ui.components.IsaiMLMaintenanceOverlay
 import com.music.bitchord.ui.components.IsaiMLRemoteTopBanner
+import com.music.bitchord.ui.components.VoiceAssistantOverlay
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.listentogether.JamInviteLink
 import com.music.bitchord.data.listentogether.ListenTogether
@@ -718,6 +719,7 @@ private fun BitChordApp(
     // the share sheet is up for. Apart from the ordinary Replay's, because the
     // year story is drawn from a calendar year rather than the page's period.
     var yearStoryOpen by rememberSaveable { mutableStateOf(false) }
+    var voiceOpen by rememberSaveable { mutableStateOf(false) }
     var showSpotifyCanvasAuth by remember { mutableStateOf(false) }
 
     // Hosted here rather than inside SourcesScreen so its frosted card has
@@ -1449,17 +1451,18 @@ private fun BitChordApp(
     val exploreLabel = stringResource(R.string.explore)
     val libraryLabel = stringResource(R.string.library)
     val radioLabel = stringResource(R.string.radio)
+    val voiceLabel = stringResource(R.string.voice)
     val searchLabel = stringResource(R.string.search)
     val historyLabel = stringResource(R.string.history)
     val replayLabel = stringResource(R.string.replay)
     val queueLabel = stringResource(R.string.queue)
     val sharedLinkLabel = stringResource(R.string.shared_link)
     val openedFileLabel = stringResource(R.string.opened_file)
-    val tabs = remember(homeLabel, exploreLabel, radioLabel, libraryLabel, searchLabel) {
+    val tabs = remember(homeLabel, exploreLabel, voiceLabel, libraryLabel, searchLabel) {
         listOf(
             BottomTab(homeLabel, BitChordIcons.Home),
             BottomTab(exploreLabel, BitChordIcons.TabExplore),
-            BottomTab(radioLabel, BitChordIcons.TabRadio),
+            BottomTab(voiceLabel, BitChordIcons.TabVoice),
             BottomTab(libraryLabel, BitChordIcons.TabLibrary),
             BottomTab(searchLabel, BitChordIcons.TabSearch),
         )
@@ -2677,15 +2680,21 @@ private fun BitChordApp(
         (selectedTab == TAB_LIBRARY && detail == null && route == null)
     val replayPageOpen = replayEntryId != null || replayStory != null || showReplayShare
     val (replay, setReplayPeriod) = rememberReplayState(replayOpen, replayPageOpen)
-    // The year the Home button offers. Read only while Home or the story is up.
+    // Strictly admin-controlled: hidden unless Admin explicitly turns REPLAY'26 ON.
+    val replayWrappedAllowed = remoteFlags.replayWrappedEnabled
+    LaunchedEffect(replayWrappedAllowed) {
+        if (!replayWrappedAllowed) yearStoryOpen = false
+    }
+    // The year the Home button offers. Read only while allowed and Home or the story is up.
     val replayYear = com.music.bitchord.ui.replay.year.rememberReplayYear(
-        active = selectedTab == TAB_HOME || yearStoryOpen,
+        active = replayWrappedAllowed && (selectedTab == TAB_HOME || yearStoryOpen),
     )
     val replayYearDescription = replayYear?.let {
         stringResource(R.string.replay_year_open, it.year.toString())
     }
-    val replayYearBadge = remember(replayYear, replayYearDescription) {
-        replayYear?.let { year ->
+    val replayYearBadge = remember(replayYear, replayYearDescription, replayWrappedAllowed) {
+        if (!replayWrappedAllowed) null
+        else replayYear?.let { year ->
             com.music.bitchord.ui.screens.ReplayYearBadge(
                 year = year.year,
                 artworkUrl = year.data.summary.songs.firstOrNull()?.song?.thumbnailUrl,
@@ -4536,15 +4545,20 @@ private fun BitChordApp(
                     // A tab is a fresh start: everything pushed over the old one —
                     // routes and release pages alike — goes with it.
                     val onTabSelected: (Int) -> Unit = { index ->
-                        navigator.clear()
-                        viewModel.closeMoodGenre()
-                        selectedTab = index
+                        if (index == TAB_RADIO) {
+                            voiceOpen = !voiceOpen
+                        } else {
+                            voiceOpen = false
+                            navigator.clear()
+                            viewModel.closeMoodGenre()
+                            selectedTab = index
 
-                        // Every search tab tap resets the field, focuses it, and opens
-                        // the keyboard through SearchScreen's focus request.
-                        if (index == TAB_SEARCH) {
-                            viewModel.onQueryChange("")
-                            searchFocusRequested = true
+                            // Every search tab tap resets the field, focuses it, and opens
+                            // the keyboard through SearchScreen's focus request.
+                            if (index == TAB_SEARCH) {
+                                viewModel.onQueryChange("")
+                                searchFocusRequested = true
+                            }
                         }
                     }
 
@@ -4578,7 +4592,7 @@ private fun BitChordApp(
                         // and the pair folds together on scroll. See [GlassNavBar].
                         GlassNavBar(
                             tabs = tabs,
-                            selectedIndex = selectedTab,
+                            selectedIndex = if (voiceOpen) TAB_RADIO else selectedTab,
                             onTabSelected = onTabSelected,
                             scrollConnection = navBarScroll,
                             song = player.song,
@@ -4646,7 +4660,7 @@ private fun BitChordApp(
                         }
                         FloatingBottomBar(
                             tabs = tabs,
-                            selectedIndex = selectedTab,
+                            selectedIndex = if (voiceOpen) TAB_RADIO else selectedTab,
                             hazeState = hazeState,
                             onTabSelected = onTabSelected,
                             onActiveTabTap = onActiveTabTap,
@@ -5332,8 +5346,8 @@ private fun BitChordApp(
         // ---- Replay year story ----
         // Mounted over the window like the Replay story, for the same reason.
         com.music.bitchord.ui.replay.year.ReplayYearHost(
-            year = replayYear,
-            open = yearStoryOpen,
+            year = if (replayWrappedAllowed) replayYear else null,
+            open = replayWrappedAllowed && yearStoryOpen,
             onClose = { yearStoryOpen = false },
         )
 
@@ -6023,6 +6037,19 @@ private fun BitChordApp(
             }
             IsaiMLMaintenanceOverlay(remoteFlags)
         }
+
+        // ---- Siri-style Voice Music Assistant Overlay ----
+        VoiceAssistantOverlay(
+            visible = voiceOpen && onboardingComplete,
+            onDismiss = { voiceOpen = false },
+            onPlaySong = { song ->
+                playRadio(song, QueueSource(voiceLabel, PlaybackSourceType.SEARCH))
+            },
+            onPausePlayback = { controller?.pause() },
+            onResumePlayback = { controller?.play() },
+            onNextTrack = { controller?.seekToNextMediaItem() },
+            onPreviousTrack = { controller?.seekToPrevious() },
+        )
 
         if (showLyricsSources) {
             BackHandler { showLyricsSources = false }
