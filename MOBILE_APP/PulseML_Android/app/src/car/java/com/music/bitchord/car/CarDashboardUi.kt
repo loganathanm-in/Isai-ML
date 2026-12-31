@@ -117,10 +117,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.music.bitchord.R
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.download.DownloadState
 import com.music.bitchord.playback.PlayerState
+import com.music.bitchord.ui.components.IsaiMLSiriOrbIcon
 import com.music.bitchord.ui.theme.SFProDisplay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -335,33 +338,19 @@ fun CarDashboardScreen(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                // Clears BOTH left bezel and myTVS AP-92's fixed 60dp BOTTOM navigation bar!
+                // Clears myTVS bottom bar + leaves room for our floating draggable Liquid Glass bottom pill!
                 .padding(
-                    start = leftStripPadDp.dp,
+                    start = leftStripPadDp.dp + 12.dp,
                     top = 10.dp,
-                    bottom = bottomBarClearanceDp.dp + 8.dp,
+                    bottom = bottomBarClearanceDp.dp + 72.dp,
                     end = 12.dp,
                 ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // ---- 1. Bigger, Bolder Scrollable Liquid-Glass Left Rail ("ML CAR" + BIG Maps button!) ----
-            CarNavRail(
-                palette = palette,
-                dominantColor = dominantColor,
-                activeTab = activeTab,
-                downloadsCount = downloads.size,
-                mapsOverlayReady = hasOverlayPermission && mapsOverlayEnabled,
-                onSelectTab = onSelectTab,
-                onOpenMaps = onOpenMaps,
-                modifier = Modifier
-                    .width(104.dp)
-                    .fillMaxHeight(),
-            )
-
-            // ---- 2. Center Browser Pane ----
+            // ---- 1. Wide Center Browser Pane (way more breathing room with floating bottom nav!) ----
             Box(
                 modifier = Modifier
-                    .weight(1.36f)
+                    .weight(1.44f)
                     .fillMaxHeight(),
             ) {
                 when (activeTab) {
@@ -550,7 +539,7 @@ fun CarDashboardScreen(
                 }
             }
 
-            // ---- 3. Persistent Right Now-Playing Liquid-Glass Deck (Swipe Up / Pinch to Full Screen!) ----
+            // ---- 2. Persistent Right Now-Playing Liquid-Glass Deck (Drag UP / Pinch to Full Screen!) ----
             CarNowPlayingDeck(
                 palette = palette,
                 dominantColor = dominantColor,
@@ -568,10 +557,27 @@ fun CarDashboardScreen(
                 onOpenFullPlayer = onOpenFullPlayer,
                 onMicTap = onManualVoiceAsk,
                 modifier = Modifier
-                    .weight(1.0f)
+                    .weight(0.94f)
                     .fillMaxHeight(),
             )
         }
+
+        // ---- 3. Authentic Draggable Apple iOS 26 / IsaiML.apk Liquid Glass Floating Bottom Bar! ----
+        CarFloatingLiquidNavBar(
+            activeTab = activeTab,
+            downloadsCount = downloads.size,
+            dominantColor = dominantColor,
+            mapsOverlayReady = hasOverlayPermission && mapsOverlayEnabled,
+            onSelectTab = onSelectTab,
+            onOpenMaps = onOpenMaps,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(
+                    start = leftStripPadDp.dp + 14.dp,
+                    end = 14.dp,
+                    bottom = bottomBarClearanceDp.dp + 8.dp,
+                ),
+        )
 
         if (nightDimmer > 0.01f) {
             Box(
@@ -1040,8 +1046,16 @@ private fun CarSongCard(
                 .clip(RoundedCornerShape(12.dp))
                 .background(palette.glassHigh),
         ) {
+            val ctx = LocalContext.current
+            val req = remember(song.thumbnailUrl) {
+                ImageRequest.Builder(ctx)
+                    .data(song.thumbnailUrl)
+                    .size(240, 240)
+                    .crossfade(100)
+                    .build()
+            }
             AsyncImage(
-                model = song.thumbnailUrl,
+                model = req,
                 contentDescription = song.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1119,35 +1133,48 @@ private fun CarNowPlayingDeck(
 
     val scope = rememberCoroutineScope()
     val dragX = remember { Animatable(0f) }
-
-    val inf = rememberInfiniteTransition(label = "micPulse")
-    val micPulse by inf.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.09f,
-        animationSpec = infiniteRepeatable(tween(720, easing = LinearEasing), RepeatMode.Reverse),
-        label = "pulse",
-    )
+    val dragY = remember { Animatable(0f) }
 
     Column(
         modifier = modifier
+            .offset { IntOffset(0, dragY.value.roundToInt()) }
             .then(glassModifier(palette, radius = 26, tint = dominantColor))
-            .pointerInput(song?.videoId) {
-                detectVerticalDragGestures(
-                    onDragEnd = {
-                        if (upDrag < -90f && song != null) {
-                            onOpenFullPlayer(FullPlayerRightMode.CONTROLS)
-                        }
-                        upDrag = 0f
-                    },
-                    onDragCancel = { upDrag = 0f },
-                    onVerticalDrag = { _, d -> upDrag += d },
-                )
-            }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Clean Top Bar: Online pill + Expand button + BIG Prominent Manual Mic button (top-right!)
+        // Tactile Drag-Up Handle (drag UP anywhere here or on artwork -> Full Screen Player!)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(song?.videoId) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (dragY.value < -65f && song != null) {
+                                onOpenFullPlayer(FullPlayerRightMode.CONTROLS)
+                            }
+                            scope.launch { dragY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
+                        },
+                        onDragCancel = { scope.launch { dragY.animateTo(0f, spring()) } },
+                        onVerticalDrag = { _, d ->
+                            val next = (dragY.value + d).coerceIn(-120f, 18f)
+                            scope.launch { dragY.snapTo(next) }
+                        },
+                    )
+                }
+                .padding(bottom = 2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(42.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.36f)),
+            )
+        }
+
+        // Clean Top Bar: Online pill + Expand button + Animated IsaiMLSiriOrbIcon Voice Button!
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1167,48 +1194,58 @@ private fun CarNowPlayingDeck(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                // Full-screen expand button (tap OR drag up OR pinch artwork!)
                 IconButton(
                     onClick = { onOpenFullPlayer(FullPlayerRightMode.CONTROLS) },
                     enabled = song != null,
-                    modifier = Modifier.size(42.dp).then(glassModifier(palette, radius = 21)),
+                    modifier = Modifier.size(40.dp).then(glassModifier(palette, radius = 20)),
                 ) {
-                    Icon(Icons.Rounded.OpenInFull, "Full Player", tint = Color.White, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Rounded.OpenInFull, "Full Player", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
-                // BIG Manual Mic Button ONLY (ZERO auto-mic, ZERO tidin-tidin chimes!)
+                // Authentic animated Siri-style Voice Orb (shows spinning glow instantly when listening!)
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .scale(if (voiceStatus.awakeListening) micPulse else 1f)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(palette.accent, palette.accentDeep)))
-                        .border(1.1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
                         .clickable(onClick = onMicTap),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        if (!hasMicPermission) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                        "Voice Mic",
-                        tint = Color.White,
-                        modifier = Modifier.size(25.dp),
+                    IsaiMLSiriOrbIcon(
+                        active = voiceStatus.awakeListening,
+                        size = 46.dp,
                     )
                 }
             }
         }
 
-        // Swipe / Drag-Up / Pinch-to-Zoom Artwork Thumbnail (audio-only clean deck!)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // Drag-Up / Swipe-Left-Right / Pinch-to-Zoom Artwork Thumbnail!
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .pointerInput(song?.videoId) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (dragY.value < -65f && song != null) {
+                                onOpenFullPlayer(FullPlayerRightMode.CONTROLS)
+                            }
+                            scope.launch { dragY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
+                        },
+                        onDragCancel = { scope.launch { dragY.animateTo(0f, spring()) } },
+                        onVerticalDrag = { _, d ->
+                            val next = (dragY.value + d).coerceIn(-120f, 18f)
+                            scope.launch { dragY.snapTo(next) }
+                        },
+                    )
+                },
+        ) {
             Box(
                 modifier = Modifier
-                    .size(146.dp)
+                    .size(134.dp)
                     .offset { IntOffset(dragX.value.roundToInt(), 0) }
                     .graphicsLayer { rotationZ = (dragX.value / 26f).coerceIn(-6f, 6f) }
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(palette.glassHigh)
-                    .border(0.95.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp))
+                    .border(0.95.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
                     .pointerInput(song?.videoId) {
                         detectTransformGestures { _, _, zoom, _ ->
-                            if (zoom > 1.14f && song != null) {
+                            if (zoom > 1.12f && song != null) {
                                 onOpenFullPlayer(FullPlayerRightMode.CONTROLS)
                             }
                         }

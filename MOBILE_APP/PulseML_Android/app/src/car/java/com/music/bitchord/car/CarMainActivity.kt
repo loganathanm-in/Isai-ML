@@ -25,7 +25,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -92,6 +95,9 @@ class CarMainActivity : AppCompatActivity() {
     private var triggerVoiceOnResume = mutableStateOf(false)
     private var lastKnownSongForPause: Song? = null
     private var lastKnownPosMsForPause: Long = 0L
+    private var lastMicTapMs: Long = 0L
+    private var voiceBannerText = mutableStateOf("")
+    private var voiceBannerVisible = mutableStateOf(false)
 
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -169,7 +175,17 @@ class CarMainActivity : AppCompatActivity() {
         }
     }
 
+    private fun flashVoiceBanner(msg: String) {
+        voiceBannerText.value = msg
+        voiceBannerVisible.value = true
+    }
+
     private fun startActivityVoice(onResult: (String?) -> Unit) {
+        // 650ms debounce prevents double "tidin-tidin" & ERROR_RECOGNIZER_BUSY!
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastMicTapMs < 650L) return
+        lastMicTapMs = nowMs
+
         if (!HelloMLVoiceService.hasMicPermission(this)) {
             permissionCallback = { granted -> if (granted) startActivityVoice(onResult) }
             requestCarPermissionsIfNeeded(forcePrompt = true)
@@ -180,11 +196,13 @@ class CarMainActivity : AppCompatActivity() {
         activeSpeechRecognizer = null
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            flashVoiceBanner("Opening voice dialog…")
             launchSystemVoiceDialog(onResult)
             return
         }
 
         CarVoiceStateBus.update { it.copy(awakeListening = true, statusText = "Listening…") }
+        flashVoiceBanner("Listening… speak Tamil song")
 
         runCatching {
             val sr = SpeechRecognizer.createSpeechRecognizer(this)
@@ -193,24 +211,37 @@ class CarMainActivity : AppCompatActivity() {
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     CarVoiceStateBus.update { it.copy(awakeListening = true, statusText = "Listening…") }
+                    flashVoiceBanner("Listening… speak now")
                 }
-                override fun onBeginningOfSpeech() = Unit
+                override fun onBeginningOfSpeech() {
+                    flashVoiceBanner("Hearing your voice…")
+                }
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onEndOfSpeech() {
+                    flashVoiceBanner("Searching Tamil song…")
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                    if (!p.isNullOrEmpty()) flashVoiceBanner("Heard: \"$p\"")
+                }
                 override fun onResults(results: Bundle?) {
                     gotResult = true
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-                    CarVoiceStateBus.update { it.copy(awakeListening = false, statusText = "Tap Mic to speak") }
+                    CarVoiceStateBus.update { it.copy(awakeListening = false, statusText = "Tap orb to speak") }
                     runCatching { sr.destroy() }
                     activeSpeechRecognizer = null
+                    if (!spoken.isNullOrBlank()) {
+                        flashVoiceBanner("Playing: \"$spoken\"")
+                    } else {
+                        flashVoiceBanner("Didn't catch — tap Siri orb again")
+                    }
                     onResult(spoken)
                     if (CarPreferences.alwaysListen.value) HelloMLVoiceService.resumeAfterManual(this@CarMainActivity)
                 }
                 override fun onError(error: Int) {
                     if (gotResult) return
-                    CarVoiceStateBus.update { it.copy(awakeListening = false, statusText = "Tap Mic to speak") }
+                    CarVoiceStateBus.update { it.copy(awakeListening = false, statusText = "Tap orb to speak") }
                     runCatching { sr.destroy() }
                     activeSpeechRecognizer = null
                     if (error == SpeechRecognizer.ERROR_CLIENT ||
@@ -218,11 +249,13 @@ class CarMainActivity : AppCompatActivity() {
                         error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                         error == SpeechRecognizer.ERROR_SERVER
                     ) {
+                        flashVoiceBanner("Opening Google Voice…")
                         launchSystemVoiceDialog(onResult)
                     } else if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         launchSystemVoiceDialog(onResult)
-                    } else if (CarPreferences.alwaysListen.value) {
-                        HelloMLVoiceService.resumeAfterManual(this@CarMainActivity)
+                    } else {
+                        flashVoiceBanner("No speech heard — tap orb again")
+                        if (CarPreferences.alwaysListen.value) HelloMLVoiceService.resumeAfterManual(this@CarMainActivity)
                     }
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -295,6 +328,16 @@ class CarMainActivity : AppCompatActivity() {
             val appIconColor by CarPreferences.appIconColor.collectAsState()
             val hasOverlayPermission by hasOverlayPermState
             val pendingVoiceFromBubble by triggerVoiceOnResume
+            val bannerVisible by voiceBannerVisible
+            val bannerText by voiceBannerText
+
+            // Auto-hide voice status banner 3s after finishing listening!
+            LaunchedEffect(bannerVisible, bannerText, voiceStatus.awakeListening) {
+                if (bannerVisible && !voiceStatus.awakeListening) {
+                    delay(2_800L)
+                    if (!voiceStatus.awakeListening) voiceBannerVisible.value = false
+                }
+            }
 
             var showSplash by remember { mutableStateOf(true) }
             var videoOpen by remember { mutableStateOf(false) }
@@ -854,7 +897,7 @@ class CarMainActivity : AppCompatActivity() {
                         onChangeAppIconColor = { key -> CarPreferences.setAppIconColor(this@CarMainActivity, key) },
                     )
 
-                    // Seamless Full-Bleed Magale-Style Landscape Player (Lyrics · Queue · Conditional Video!)
+                    // Seamless Full-Bleed Magale-Style Landscape Player (Zero Seam + Inline Lyrics + ±10s Double Tap!)
                     CarFullPlayerOverlay(
                         visible = fullPlayerOpen,
                         dominantColor = dominantColor,
@@ -864,6 +907,7 @@ class CarMainActivity : AppCompatActivity() {
                         volumePercent = volPercent,
                         bottomBarClearanceDp = bottomBarClearanceDp,
                         isOnline = isOnline,
+                        voiceListening = voiceStatus.awakeListening,
                         initialMode = fullPlayerInitialMode,
                         onDismiss = { fullPlayerOpen = false },
                         onTogglePlayPause = { controller?.let { if (it.isPlaying) it.pause() else { it.playWhenReady = true; it.play() } } },
@@ -883,18 +927,31 @@ class CarMainActivity : AppCompatActivity() {
                         },
                     )
 
-                    // Fast-Buffer Native Hardware-Accelerated HD Video Overlay (Zoom/Fit + BIG Audio Only button!)
+                    // TextureView Hardware-Accelerated HD Video Overlay (ZERO black screen + ±10s Double Tap!)
                     CarVideoPlayerOverlay(
                         visible = videoOpen,
                         song = playerState.song,
                         isPlaying = playerState.isPlaying,
+                        voiceListening = voiceStatus.awakeListening,
                         audioPositionMs = { playerState.position.positionMs },
+                        onSeekTo = { ms -> controller?.seekTo(ms) },
                         bottomBarClearanceDp = bottomBarClearanceDp,
                         onClose = { videoOpen = false },
                         onTogglePlayPause = { controller?.let { if (it.isPlaying) it.pause() else { it.playWhenReady = true; it.play() } } },
                         onPrevious = { controller?.let { it.seekToPrevious(); it.playWhenReady = true; it.play() } },
                         onNext = { controller?.let { it.seekToNextMediaItem(); it.playWhenReady = true; it.play() } },
                         onMicTap = { startActivityVoice(::executeSpokenCommand) },
+                    )
+
+                    // Live Animated Siri Voice Status Pill Banner (never silent!)
+                    CarVoiceStatusBanner(
+                        visible = bannerVisible,
+                        listening = voiceStatus.awakeListening,
+                        text = bannerText,
+                        onTapDismiss = { voiceBannerVisible.value = false },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 18.dp),
                     )
 
                     // Cold-Launch Animated "ML Royal Home" Splash (zero login!)

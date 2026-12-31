@@ -127,6 +127,7 @@ class HelloMLVoiceService : Service() {
 
     private var pausedByUser = false
     private var awakeMode = false
+    private var oneShotOnly = false
     private var awakeDeadlineMs = 0L
     private var executing = false
     private var speakingUntilMs = 0L
@@ -214,6 +215,14 @@ class HelloMLVoiceService : Service() {
             ACTION_TRIGGER_AWAKE -> {
                 pausedByUser = false
                 CarAudioFocusBridge.voiceStandbyActive = true
+                enterAwakeMode(speakPrompt = false)
+                return START_STICKY
+            }
+            ACTION_ONE_SHOT_VOICE -> {
+                // Silent single command straight over Google Maps (NO continuous loop after!)
+                pausedByUser = false
+                CarAudioFocusBridge.voiceStandbyActive = true
+                oneShotOnly = true
                 enterAwakeMode(speakPrompt = false)
                 return START_STICKY
             }
@@ -667,8 +676,16 @@ class HelloMLVoiceService : Service() {
                         CarVoiceStateBus.update { it.copy(statusText = wakeHint()) }
                     }
                 }, 3_400L)
-                // Give the newly started song 2s clean runway before resuming calm standby mic!
-                scheduleRestart(2_000L)
+                // If triggered one-shot from floating Maps bubble (and alwaysListen is OFF), stop mic cleanly!
+                if (oneShotOnly && !CarPreferences.alwaysListen.value) {
+                    oneShotOnly = false
+                    pausedByUser = true
+                    CarAudioFocusBridge.voiceStandbyActive = false
+                    stopRecognizer()
+                    abandonDuckFocus()
+                } else {
+                    scheduleRestart(2_000L)
+                }
             }
         }
     }
@@ -871,8 +888,15 @@ class HelloMLVoiceService : Service() {
         const val ACTION_TOGGLE_PAUSE = "com.music.bitchord.car.PAUSE_TOGGLE"
         const val ACTION_RESUME = "com.music.bitchord.car.RESUME_VOICE"
         const val ACTION_TRIGGER_AWAKE = "com.music.bitchord.car.TRIGGER_AWAKE"
+        const val ACTION_ONE_SHOT_VOICE = "com.music.bitchord.car.ONE_SHOT_VOICE"
         const val ACTION_PAUSE_FOR_MANUAL = "com.music.bitchord.car.PAUSE_FOR_MANUAL"
         const val ACTION_RESUME_AFTER_MANUAL = "com.music.bitchord.car.RESUME_AFTER_MANUAL"
+
+        fun triggerOneShotOverMaps(context: Context) {
+            if (!hasMicPermission(context)) return
+            val i = Intent(context, HelloMLVoiceService::class.java).setAction(ACTION_ONE_SHOT_VOICE)
+            runCatching { ContextCompat.startForegroundService(context, i) }
+        }
 
         fun pauseForManual(context: Context) {
             if (!hasMicPermission(context)) return

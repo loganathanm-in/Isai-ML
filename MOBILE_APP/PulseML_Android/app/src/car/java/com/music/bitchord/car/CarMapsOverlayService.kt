@@ -35,11 +35,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Lightweight draggable Liquid-Glass floating mini-controller shown over Google Maps
- * (and other apps) while driving so Dad can tap ONCE to return to Isai ML Car,
- * skip Next/Prev, Play/Pause, or trigger Voice Mic without leaving navigation!
+ * Upgraded v5 Draggable Floating Liquid-Glass Controller over Google Maps!
  *
- * Uses pure Android Views (zero Compose lifecycle overhead, <1MB RAM on myTVS AP-92).
+ * Key v5 improvements:
+ *  - BIGGER driver-safe touch targets (62dp ML badge, 52dp Prev/Play/Next/Mic buttons!).
+ *  - IN-PLACE VOICE MIC: tapping Mic runs silent one-shot HelloMLVoiceService recognition
+ *    RIGHT OVER Google Maps so navigation stays 100% open on screen while songs change!
+ *  - Live status text inside expanded pill ("Listening…", "Playing…")!
  */
 class CarMapsOverlayService : Service() {
 
@@ -54,7 +56,7 @@ class CarMapsOverlayService : Service() {
 
     private var playPauseBtn: TextView? = null
     private var actionsRow: LinearLayout? = null
-    private var badgeView: ImageView? = null
+    private var statusLine: TextView? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -81,6 +83,7 @@ class CarMapsOverlayService : Service() {
         }
         if (rootView == null) {
             attachOverlay()
+            observeVoiceStatus()
         }
         if (controller == null) {
             connectController()
@@ -103,63 +106,91 @@ class CarMapsOverlayService : Service() {
         }
     }
 
+    private fun observeVoiceStatus() {
+        scope.launch {
+            CarVoiceStateBus.status.collect { st ->
+                val label = when {
+                    st.awakeListening -> "Listening… speak song"
+                    st.busy -> "Finding Tamil song…"
+                    st.lastReply.isNotBlank() && expanded -> st.lastReply.take(22)
+                    else -> ""
+                }
+                statusLine?.let { tv ->
+                    if (label.isNotEmpty() && expanded) {
+                        tv.text = label
+                        tv.visibility = View.VISIBLE
+                    } else {
+                        tv.visibility = View.GONE
+                    }
+                }
+                if (st.awakeListening || st.busy) {
+                    scheduleAutoCollapse(12_000L)
+                }
+            }
+        }
+    }
+
     private fun updatePlayIcon(isPlaying: Boolean) {
         playPauseBtn?.text = if (isPlaying) "⏸" else "▶"
     }
 
-    private fun returnToCarApp(triggerVoice: Boolean = false) {
+    private fun returnToCarApp() {
         val i = Intent(this, CarMainActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP,
             )
-            if (triggerVoice) putExtra(CarMainActivity.EXTRA_TRIGGER_VOICE, true)
         }
         runCatching { startActivity(i) }
         stopSelf()
     }
 
-    private fun scheduleAutoCollapse() {
+    private fun scheduleAutoCollapse(delayMs: Long = 7_000L) {
         autoCollapseRunnable?.let { handler.removeCallbacks(it) }
         val r = Runnable {
             if (expanded) setExpanded(false)
         }
         autoCollapseRunnable = r
-        handler.postDelayed(r, 5_500L)
+        handler.postDelayed(r, delayMs)
     }
 
     private fun setExpanded(expand: Boolean) {
         expanded = expand
         actionsRow?.visibility = if (expand) View.VISIBLE else View.GONE
+        if (!expand) statusLine?.visibility = View.GONE
         val bg = rootView?.background as? GradientDrawable
-        bg?.cornerRadius = dp(if (expand) 30 else 28).toFloat()
+        bg?.cornerRadius = dp(if (expand) 34 else 32).toFloat()
         if (expand) {
             scheduleAutoCollapse()
         } else {
             autoCollapseRunnable?.let { handler.removeCallbacks(it) }
         }
         rootView?.let { v ->
-            params?.let { p ->
-                runCatching { windowManager?.updateViewLayout(v, p) }
-            }
+            params?.let { p -> runCatching { windowManager?.updateViewLayout(v, p) } }
         }
     }
 
-    private fun makeGlassAction(label: String, sizeSp: Float = 16f, onClick: () -> Unit): TextView =
+    private fun makeGlassAction(label: String, sizeSp: Float = 20f, isAccent: Boolean = false, onClick: () -> Unit): TextView =
         TextView(this).apply {
             text = label
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
             gravity = Gravity.CENTER
-            val sz = dp(42)
+            val sz = dp(52)
             layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
-                marginStart = dp(4)
+                marginStart = dp(6)
             }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(46, 255, 255, 255))
-                setStroke(dp(1), Color.argb(72, 255, 255, 255))
+                if (isAccent) {
+                    colors = intArrayOf(Color.rgb(255, 55, 95), Color.rgb(190, 18, 60))
+                    orientation = GradientDrawable.Orientation.TL_BR
+                    setStroke(dp(1), Color.argb(150, 255, 255, 255))
+                } else {
+                    setColor(Color.argb(56, 255, 255, 255))
+                    setStroke(dp(1), Color.argb(95, 255, 255, 255))
+                }
             }
             setOnClickListener {
                 onClick()
@@ -186,42 +217,44 @@ class CarMapsOverlayService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dm.widthPixels - dp(76)
-            y = (dm.heightPixels * 0.34f).toInt()
+            x = dm.widthPixels - dp(82)
+            y = (dm.heightPixels * 0.30f).toInt()
         }
         params = lp
 
         val container = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            elevation = dp(10).toFloat()
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            elevation = dp(12).toFloat()
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(28).toFloat()
-                setColor(Color.argb(218, 22, 12, 18))
-                setStroke(dp(1), Color.argb(120, 255, 55, 95))
+                cornerRadius = dp(32).toFloat()
+                setColor(Color.argb(222, 18, 12, 16))
+                setStroke(dp(1), Color.argb(130, 255, 255, 255))
             }
         }
 
-        // Main ML Car floating badge (tap -> toggle controls; double-tap/open -> return to app!)
+        val mainRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
         val badge = ImageView(this).apply {
             setImageResource(R.drawable.isaiml_white_note)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            val pad = dp(9)
+            val pad = dp(11)
             setPadding(pad, pad, pad, pad)
-            val sz = dp(44)
+            val sz = dp(52)
             layoutParams = LinearLayout.LayoutParams(sz, sz)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 colors = intArrayOf(Color.rgb(255, 55, 95), Color.rgb(190, 18, 60))
                 orientation = GradientDrawable.Orientation.TL_BR
-                setStroke(dp(1), Color.argb(110, 255, 255, 255))
+                setStroke(dp(1), Color.argb(140, 255, 255, 255))
             }
         }
-        badgeView = badge
 
-        // Drag + tap handler on main badge
         var downX = 0f
         var downY = 0f
         var startX = 0
@@ -230,10 +263,8 @@ class CarMapsOverlayService : Service() {
         badge.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX
-                    downY = ev.rawY
-                    startX = lp.x
-                    startY = lp.y
+                    downX = ev.rawX; downY = ev.rawY
+                    startX = lp.x; startY = lp.y
                     moved = false
                     true
                 }
@@ -242,8 +273,8 @@ class CarMapsOverlayService : Service() {
                     val dy = (ev.rawY - downY).toInt()
                     if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
                     if (moved) {
-                        lp.x = (startX + dx).coerceIn(dp(6), dm.widthPixels - dp(60))
-                        lp.y = (startY + dy).coerceIn(dp(24), dm.heightPixels - dp(120))
+                        lp.x = (startX + dx).coerceIn(dp(8), dm.widthPixels - dp(72))
+                        lp.y = (startY + dy).coerceIn(dp(24), dm.heightPixels - dp(128))
                         runCatching { wm.updateViewLayout(container, lp) }
                     }
                     true
@@ -252,9 +283,8 @@ class CarMapsOverlayService : Service() {
                     if (!moved) {
                         setExpanded(!expanded)
                     } else {
-                        // Snap neatly to closest horizontal edge
                         val mid = dm.widthPixels / 2
-                        lp.x = if (lp.x + dp(28) < mid) dp(8) else dm.widthPixels - dp(64)
+                        lp.x = if (lp.x + dp(30) < mid) dp(8) else dm.widthPixels - dp(74)
                         runCatching { wm.updateViewLayout(container, lp) }
                     }
                     true
@@ -263,43 +293,50 @@ class CarMapsOverlayService : Service() {
             }
         }
 
-        // Expandable controls pill
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
             setPadding(dp(4), 0, dp(4), 0)
         }
-        val prevBtn = makeGlassAction("⏮", 15f) {
+        val prevBtn = makeGlassAction("⏮", 20f) {
             controller?.let { it.seekToPrevious(); it.playWhenReady = true; it.play() }
         }
-        val ppBtn = makeGlassAction(if (controller?.isPlaying == true) "⏸" else "▶", 16f) {
+        val ppBtn = makeGlassAction(if (controller?.isPlaying == true) "⏸" else "▶", 22f) {
             controller?.let { if (it.isPlaying) it.pause() else { it.playWhenReady = true; it.play() } }
         }
         playPauseBtn = ppBtn
-        val nextBtn = makeGlassAction("⏭", 15f) {
+        val nextBtn = makeGlassAction("⏭", 20f) {
             controller?.let { it.seekToNextMediaItem(); it.playWhenReady = true; it.play() }
         }
-        val micBtn = makeGlassAction("🎤", 15f) {
-            returnToCarApp(triggerVoice = true)
+        // IN-PLACE Voice Mic RIGHT OVER Google Maps (never leaves navigation!)
+        val micBtn = makeGlassAction("🎤", 20f, isAccent = true) {
+            if (HelloMLVoiceService.hasMicPermission(this)) {
+                statusLine?.text = "Listening… speak song"
+                statusLine?.visibility = View.VISIBLE
+                HelloMLVoiceService.triggerOneShotOverMaps(this)
+                scheduleAutoCollapse(12_000L)
+            } else {
+                returnToCarApp()
+            }
         }
         val openAppBtn = TextView(this).apply {
             text = "Open"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             paint.isFakeBoldText = true
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(38),
-            ).apply { marginStart = dp(6) }
+                dp(48),
+            ).apply { marginStart = dp(8) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(19).toFloat()
+                cornerRadius = dp(24).toFloat()
                 setColor(Color.rgb(255, 55, 95))
             }
-            setOnClickListener { returnToCarApp(triggerVoice = false) }
+            setOnClickListener { returnToCarApp() }
         }
         row.addView(prevBtn)
         row.addView(ppBtn)
@@ -308,8 +345,20 @@ class CarMapsOverlayService : Service() {
         row.addView(openAppBtn)
         actionsRow = row
 
-        container.addView(badge)
-        container.addView(row)
+        val statusTv = TextView(this).apply {
+            text = ""
+            setTextColor(Color.argb(235, 255, 255, 255))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(10), dp(4), dp(10), dp(2))
+        }
+        statusLine = statusTv
+
+        mainRow.addView(badge)
+        mainRow.addView(row)
+        container.addView(mainRow)
+        container.addView(statusTv)
         rootView = container
 
         runCatching { wm.addView(container, lp) }.onFailure { stopSelf() }
