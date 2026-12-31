@@ -113,6 +113,7 @@ android {
         // the same GitHub release, told apart by file name. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"IsaiML-\"")
+        buildConfigField("boolean", "IS_CAR_EDITION", "false")
     }
 
     splits {
@@ -150,6 +151,13 @@ android {
         create("prod") {
             dimension = "env"
             // Matches defaultConfig — this is the package already shipped/installed.
+        }
+        create("car") {
+            dimension = "env"
+            applicationId = "com.innovationhacks.isaiml.car"
+            resValue("string", "app_name", "Isai ML Car")
+            buildConfigField("boolean", "IS_CAR_EDITION", "true")
+            buildConfigField("String", "UPDATE_APK_PREFIX", "\"IsaiML-Car-\"")
         }
     }
 
@@ -575,6 +583,7 @@ abstract class BundleWearApk : DefaultTask() {
 if (providers.gradleProperty("bitchord.bundleWear").orNull != "false" && findProject(":wearos") != null) {
     androidComponents.onVariants { variant ->
         val flavor = variant.productFlavors.firstOrNull { it.first == "env" }?.second ?: return@onVariants
+        if (flavor != "dev" && flavor != "prod") return@onVariants
         val type = variant.buildType ?: return@onVariants
         // The benchmark build has no watch counterpart.
         if (type != "debug" && type != "release") return@onVariants
