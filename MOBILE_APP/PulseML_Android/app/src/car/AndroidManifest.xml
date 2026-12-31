@@ -2,17 +2,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Always-on hands-free "Hello ML" voice service over Google Maps (Android 10-16 compliant) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />
 
-    <!-- Android Auto / Car head units & Google Maps quick launcher visibility -->
     <queries>
         <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.google.android.googlequicksearchbox" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
     </queries>
 
@@ -25,7 +27,7 @@
             android:targetActivity=".MainActivity"
             tools:replace="android:enabled" />
 
-        <!-- Dedicated Landscape Car Dashboard optimized for myTVS AP-92 (4GB/64GB, 9"/10" 16:9) -->
+        <!-- Dedicated Landscape Car Dashboard (myTVS Smart Track AP-92, 4GB/64GB) -->
         <activity
             android:name=".car.CarMainActivity"
             android:exported="true"
@@ -34,10 +36,6 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:windowSoftInputMode="adjustPan"
             android:theme="@style/Theme.BitChord">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.APP_MUSIC" />
@@ -52,7 +50,92 @@
             </intent-filter>
         </activity>
 
-        <!-- Background hands-free "Hello ML" voice listener (runs over Google Maps too) -->
+        <!-- Dynamic colored launcher icon aliases (switched live from Settings) -->
+        <activity-alias
+            android:name=".CarIconRed"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_car_red"
+            android:roundIcon="@mipmap/ic_car_red_round"
+            android:label="@string/app_name"
+            android:targetActivity=".car.CarMainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".CarIconBlack"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_car_black"
+            android:roundIcon="@mipmap/ic_car_black_round"
+            android:label="@string/app_name"
+            android:targetActivity=".car.CarMainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".CarIconWhite"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_car_white"
+            android:roundIcon="@mipmap/ic_car_white_round"
+            android:label="@string/app_name"
+            android:targetActivity=".car.CarMainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".CarIconPurple"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_car_purple"
+            android:roundIcon="@mipmap/ic_car_purple_round"
+            android:label="@string/app_name"
+            android:targetActivity=".car.CarMainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".CarIconBlue"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_car_blue"
+            android:roundIcon="@mipmap/ic_car_blue_round"
+            android:label="@string/app_name"
+            android:targetActivity=".car.CarMainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".CarIconGold"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_car_gold"
+            android:roundIcon="@mipmap/ic_car_gold_round"
+            android:label="@string/app_name"
+            android:targetActivity=".car.CarMainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Background hands-free "Hello ML" voice listener -->
         <service
             android:name=".car.HelloMLVoiceService"
             android:exported="false"

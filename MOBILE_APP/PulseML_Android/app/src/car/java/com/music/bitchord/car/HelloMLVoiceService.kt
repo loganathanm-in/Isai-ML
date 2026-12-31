@@ -192,6 +192,25 @@ class HelloMLVoiceService : Service() {
                 }
                 return START_STICKY
             }
+            ACTION_PAUSE_FOR_MANUAL -> {
+                awakeMode = false
+                CarAudioFocusBridge.voiceAwakeCommand = false
+                stopRecognizer()
+                abandonDuckFocus()
+                pausedByUser = true
+                CarAudioFocusBridge.voiceStandbyActive = false
+                CarVoiceStateBus.update { it.copy(awakeListening = false, rmsLevel = 0f) }
+                return START_STICKY
+            }
+            ACTION_RESUME_AFTER_MANUAL -> {
+                if (CarPreferences.alwaysListen.value) {
+                    pausedByUser = false
+                    CarAudioFocusBridge.voiceStandbyActive = true
+                    CarVoiceStateBus.update { it.copy(pausedByUser = false, statusText = wakeHint()) }
+                    scheduleRestart(1_800L)
+                }
+                return START_STICKY
+            }
             ACTION_TRIGGER_AWAKE -> {
                 pausedByUser = false
                 CarAudioFocusBridge.voiceStandbyActive = true
@@ -207,6 +226,8 @@ class HelloMLVoiceService : Service() {
             }
         }
 
+        // Always start ready when user launches voice service
+        pausedByUser = false
         val srAvailable = SpeechRecognizer.isRecognitionAvailable(this)
         val onDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
@@ -414,6 +435,19 @@ class HelloMLVoiceService : Service() {
                             handleTranscript(listOf(savedPartial))
                             return
                         }
+                        val reason = when (error) {
+                            SpeechRecognizer.ERROR_AUDIO -> "Audio mic busy"
+                            SpeechRecognizer.ERROR_CLIENT -> "Speech client reset"
+                            SpeechRecognizer.ERROR_NETWORK -> "Network needed"
+                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network slow"
+                            SpeechRecognizer.ERROR_SERVER -> "Google speech error"
+                            SpeechRecognizer.ERROR_NO_MATCH -> ""
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> ""
+                            else -> "Mic retry ($error)"
+                        }
+                        if (reason.isNotEmpty() && awakeMode) {
+                            CarVoiceStateBus.update { it.copy(statusText = reason) }
+                        }
                         val waitMs = when (error) {
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                                 pausedByUser = true
@@ -430,14 +464,14 @@ class HelloMLVoiceService : Service() {
                             SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
                             SpeechRecognizer.ERROR_AUDIO -> {
                                 consecutiveErrors++
-                                (1_600L * consecutiveErrors.coerceAtMost(4))
+                                (1_800L * consecutiveErrors.coerceAtMost(4))
                             }
                             SpeechRecognizer.ERROR_NETWORK,
                             SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
                                 consecutiveErrors++
-                                2_200L
+                                2_500L
                             }
-                            else -> 1_500L
+                            else -> 1_600L
                         }
                         if (awakeMode && System.currentTimeMillis() > awakeDeadlineMs) {
                             exitAwakeMode()
@@ -786,7 +820,7 @@ class HelloMLVoiceService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_logo)
-            .setContentTitle("LM Royal Home · Car Voice")
+            .setContentTitle("ML Royal Home · Car Voice")
             .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
@@ -837,6 +871,20 @@ class HelloMLVoiceService : Service() {
         const val ACTION_TOGGLE_PAUSE = "com.music.bitchord.car.PAUSE_TOGGLE"
         const val ACTION_RESUME = "com.music.bitchord.car.RESUME_VOICE"
         const val ACTION_TRIGGER_AWAKE = "com.music.bitchord.car.TRIGGER_AWAKE"
+        const val ACTION_PAUSE_FOR_MANUAL = "com.music.bitchord.car.PAUSE_FOR_MANUAL"
+        const val ACTION_RESUME_AFTER_MANUAL = "com.music.bitchord.car.RESUME_AFTER_MANUAL"
+
+        fun pauseForManual(context: Context) {
+            if (!hasMicPermission(context)) return
+            val i = Intent(context, HelloMLVoiceService::class.java).setAction(ACTION_PAUSE_FOR_MANUAL)
+            runCatching { ContextCompat.startForegroundService(context, i) }
+        }
+
+        fun resumeAfterManual(context: Context) {
+            if (!hasMicPermission(context)) return
+            val i = Intent(context, HelloMLVoiceService::class.java).setAction(ACTION_RESUME_AFTER_MANUAL)
+            runCatching { ContextCompat.startForegroundService(context, i) }
+        }
 
         fun hasMicPermission(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==

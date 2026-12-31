@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,10 +54,12 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OndemandVideo
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -82,6 +86,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,8 +96,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -123,6 +126,7 @@ import kotlin.math.roundToInt
 enum class CarTab(val label: String) {
     HOME("Home"),
     DEVOTIONAL("Devotional"),
+    VIDEOS("Videos"),
     DOWNLOADS("Saved"),
     SEARCH("Search"),
     SETTINGS("Settings"),
@@ -139,46 +143,46 @@ private data class CarPalette(
     val green: Color = Color(0xFF34C759),
     val amber: Color = Color(0xFFFFB340),
     val text: Color = Color(0xFFFBFBFD),
-    val muted: Color = Color(0xFFAEAEB6),
-    val borderTop: Color = Color.White.copy(alpha = 0.24f),
+    val muted: Color = Color(0xFFB3B3BC),
+    val borderTop: Color = Color.White.copy(alpha = 0.25f),
     val borderBottom: Color = Color.White.copy(alpha = 0.06f),
 )
 
 private fun carPaletteFor(themeStyle: String): CarPalette = when (themeStyle) {
     "crimson_royal" -> CarPalette(
-        bgTop = Color(0xFF1E080F),
-        bgBottom = Color(0xFF080305),
-        glass = Color.White.copy(alpha = 0.07f),
-        glassHigh = Color.White.copy(alpha = 0.13f),
+        bgTop = Color(0xFF200810),
+        bgBottom = Color(0xFF070305),
+        glass = Color.White.copy(alpha = 0.075f),
+        glassHigh = Color.White.copy(alpha = 0.14f),
         accent = Color(0xFFFF375F),
         accentDeep = Color(0xFFD91440),
     )
     "midnight_gold" -> CarPalette(
-        bgTop = Color(0xFF14110B),
+        bgTop = Color(0xFF17130B),
         bgBottom = Color(0xFF060503),
-        glass = Color.White.copy(alpha = 0.065f),
-        glassHigh = Color.White.copy(alpha = 0.12f),
+        glass = Color.White.copy(alpha = 0.07f),
+        glassHigh = Color.White.copy(alpha = 0.13f),
         accent = Color(0xFFF5C96B),
         accentDeep = Color(0xFFC9962B),
     )
     else -> CarPalette(
-        bgTop = Color(0xFF120C10),
-        bgBottom = Color(0xFF050507),
-        glass = Color.White.copy(alpha = 0.07f),
-        glassHigh = Color.White.copy(alpha = 0.12f),
+        bgTop = Color(0xFF130D11),
+        bgBottom = Color(0xFF060608),
+        glass = Color.White.copy(alpha = 0.075f),
+        glassHigh = Color.White.copy(alpha = 0.13f),
         accent = Color(0xFFFF375F),
         accentDeep = Color(0xFFE11D48),
     )
 }
 
-private fun glassModifier(palette: CarPalette, radius: Int = 24, active: Boolean = false): Modifier =
+private fun glassModifier(palette: CarPalette, radius: Int = 22, active: Boolean = false): Modifier =
     Modifier
         .clip(RoundedCornerShape(radius.dp))
-        .background(if (active) palette.accent.copy(alpha = 0.20f) else palette.glass)
+        .background(if (active) palette.accent.copy(alpha = 0.24f) else palette.glass)
         .border(
             width = if (active) 1.1.dp else 0.8.dp,
             brush = Brush.verticalGradient(
-                if (active) listOf(palette.accent.copy(alpha = 0.78f), palette.accent.copy(alpha = 0.22f))
+                if (active) listOf(palette.accent.copy(alpha = 0.80f), palette.accent.copy(alpha = 0.25f))
                 else listOf(palette.borderTop, palette.borderBottom),
             ),
             shape = RoundedCornerShape(radius.dp),
@@ -189,12 +193,18 @@ fun CarDashboardScreen(
     activeTab: CarTab,
     onSelectTab: (CarTab) -> Unit,
     isOnline: Boolean,
+    dominantColor: Color,
     playerState: PlayerState,
     voiceStatus: CarVoiceStatus,
+    homeOrder: List<CarShelfSpec>,
     shelves: Map<String, List<Song>>,
     shelvesLoading: Boolean,
+    loadingMoreHome: Boolean,
+    onLoadMoreHome: () -> Unit,
     devotionalShelves: Map<String, List<Song>>,
     devotionalLoading: Boolean,
+    videoShelves: Map<String, List<Song>>,
+    videoLoading: Boolean,
     downloads: List<Song>,
     savedIds: Set<String>,
     activeDownloads: Map<String, DownloadState>,
@@ -205,8 +215,10 @@ fun CarDashboardScreen(
     onRunSearch: (String) -> Unit,
     onRefreshHome: () -> Unit,
     onRefreshDevotional: () -> Unit,
+    onRefreshVideos: () -> Unit,
     onRefreshDownloads: () -> Unit,
     onPlayFromList: (List<Song>, Int) -> Unit,
+    onPlayVideoFromList: (List<Song>, Int) -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -214,10 +226,11 @@ fun CarDashboardScreen(
     onDownloadSong: (Song) -> Unit,
     onDownloadBulk: (List<Song>, String) -> Unit,
     onDeleteDownload: (Song) -> Unit,
+    onOpenFullPlayer: (FullPlayerRightMode) -> Unit,
     onOpenVideo: () -> Unit,
     onOpenMaps: () -> Unit,
-    onRequestMicAndStartVoice: () -> Unit,
-    onTriggerVoiceNow: () -> Unit,
+    onManualVoiceAsk: () -> Unit,
+    onSystemVoiceFallback: () -> Unit,
     onToggleVoicePause: () -> Unit,
     hasMicPermission: Boolean,
     wakePhrase: String,
@@ -228,9 +241,11 @@ fun CarDashboardScreen(
     duckForVoice: Boolean,
     allowTelugu: Boolean,
     leftStripPadDp: Int,
+    bottomBarClearanceDp: Int,
     nightDimmer: Float,
     eqPreset: String,
     themeStyle: String,
+    appIconColor: String,
     onSaveWakePhrase: (String) -> Unit,
     onToggleAllowBareHello: (Boolean) -> Unit,
     onToggleAlwaysListen: (Boolean) -> Unit,
@@ -239,70 +254,46 @@ fun CarDashboardScreen(
     onToggleDuckForVoice: (Boolean) -> Unit,
     onToggleAllowTelugu: (Boolean) -> Unit,
     onChangeLeftStripPad: (Int) -> Unit,
+    onChangeBottomBarClearance: (Int) -> Unit,
     onChangeNightDimmer: (Float) -> Unit,
     onChangeEqPreset: (String) -> Unit,
     onChangeThemeStyle: (String) -> Unit,
+    onChangeAppIconColor: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val palette = remember(themeStyle) { carPaletteFor(themeStyle) }
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val maxVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
-    var volPercent by remember {
-        mutableIntStateOf((audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / maxVol).toInt())
-    }
     var confirmDeleteSong by remember { mutableStateOf<Song?>(null) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            volPercent = (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / maxVol).toInt()
-            delay(450L)
-        }
-    }
-
-    fun setVolumePct(pct: Int) {
-        val clamped = pct.coerceIn(0, 100)
-        val idx = (maxVol * (clamped / 100f)).roundToInt()
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
-        volPercent = (idx * 100f / maxVol).toInt()
-    }
+    // 60fps ZERO-BLUR dynamic ambient gradient extracted via Palette (replaces laggy Modifier.blur(46.dp)!)
+    val ambientTop = Color(
+        red = (dominantColor.red * 0.42f + palette.bgTop.red * 0.58f).coerceIn(0f, 1f),
+        green = (dominantColor.green * 0.42f + palette.bgTop.green * 0.58f).coerceIn(0f, 1f),
+        blue = (dominantColor.blue * 0.42f + palette.bgTop.blue * 0.58f).coerceIn(0f, 1f),
+        alpha = 1f,
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom))),
-    ) {
-        // Dynamic ambient artwork-matched Liquid-Glass backdrop wash (zero dots, pure studio glow!)
-        playerState.song?.thumbnailUrl?.let { artUrl ->
-            AsyncImage(
-                model = artUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(46.dp)
-                    .alpha(0.24f),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.56f),
-                            palette.bgBottom.copy(alpha = 0.72f),
-                        ),
-                    ),
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(ambientTop, palette.bgBottom, palette.bgTop),
                 ),
-        )
-
+            ),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = leftStripPadDp.dp, top = 12.dp, bottom = 12.dp, end = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                // Clears BOTH left bezel and myTVS AP-92's fixed 60dp BOTTOM navigation bar!
+                .padding(
+                    start = leftStripPadDp.dp,
+                    top = 10.dp,
+                    bottom = bottomBarClearanceDp.dp + 8.dp,
+                    end = 12.dp,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // ---- 1. Left Frosted Liquid-Glass Rail ("LM CAR", Devotional, Google Maps Pin) ----
+            // ---- 1. Bigger, Bolder Scrollable Liquid-Glass Left Rail ("ML CAR" + Maps visible!) ----
             CarNavRail(
                 palette = palette,
                 activeTab = activeTab,
@@ -311,31 +302,33 @@ fun CarDashboardScreen(
                 onSelectTab = onSelectTab,
                 onOpenMaps = onOpenMaps,
                 modifier = Modifier
-                    .width(92.dp)
+                    .width(102.dp)
                     .fillMaxHeight(),
             )
 
-            // ---- 2. Center Content Pane ----
+            // ---- 2. Center Browser Pane ----
             Box(
                 modifier = Modifier
                     .weight(1.36f)
-                    .fillMaxHeight()
-                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                    .fillMaxHeight(),
             ) {
                 when (activeTab) {
                     CarTab.HOME -> CarShelvesPane(
                         palette = palette,
-                        headerTitle = "LM Royal Home",
-                        headerSubtitle = "Evergreen Tamil · 80s · 90s · 2000s · Say \"$wakePhrase\"",
+                        headerTitle = "ML Royal Home",
+                        headerSubtitle = "Endless Tamil 80s · 90s · 2000s · Say \"$wakePhrase\"",
                         chips = CarTamilCatalog.QUICK_VOICE_CHIPS,
-                        specs = CarTamilCatalog.SHELVES,
+                        specs = homeOrder,
                         shelves = shelves,
                         loading = shelvesLoading,
+                        loadingMore = loadingMoreHome,
+                        onLoadMore = onLoadMoreHome,
                         isOnline = isOnline,
                         currentSongId = playerState.song?.videoId,
                         savedIds = savedIds,
                         activeDownloads = activeDownloads,
                         isDevotional = false,
+                        isVideoTab = false,
                         onRefresh = onRefreshHome,
                         onJumpDownloads = { onSelectTab(CarTab.DOWNLOADS) },
                         onPlayFromList = onPlayFromList,
@@ -349,17 +342,20 @@ fun CarDashboardScreen(
                     )
                     CarTab.DEVOTIONAL -> CarShelvesPane(
                         palette = palette,
-                        headerTitle = "Devotional · தமிழ் பக்தி",
-                        headerSubtitle = "Murugan · Vinayagar · Venkatesa Perumal · Amman · Shiva",
+                        headerTitle = "Devotional · பக்தி",
+                        headerSubtitle = "Murugan · Vinayagar · Perumal · Amman · Shiva",
                         chips = CarTamilCatalog.DEVOTIONAL_QUICK_CHIPS,
                         specs = CarTamilCatalog.DEVOTIONAL_SHELVES,
                         shelves = devotionalShelves,
                         loading = devotionalLoading,
+                        loadingMore = false,
+                        onLoadMore = null,
                         isOnline = isOnline,
                         currentSongId = playerState.song?.videoId,
                         savedIds = savedIds,
                         activeDownloads = activeDownloads,
                         isDevotional = true,
+                        isVideoTab = false,
                         onRefresh = onRefreshDevotional,
                         onJumpDownloads = { onSelectTab(CarTab.DOWNLOADS) },
                         onPlayFromList = onPlayFromList,
@@ -369,6 +365,33 @@ fun CarDashboardScreen(
                             val q = "$chip tamil devotional songs"
                             onSearchQueryChange(q)
                             onRunSearch(q)
+                            onSelectTab(CarTab.SEARCH)
+                        },
+                    )
+                    CarTab.VIDEOS -> CarShelvesPane(
+                        palette = palette,
+                        headerTitle = "Tamil HD Videos",
+                        headerSubtitle = "Tap any video song for full-screen native HD playback",
+                        chips = listOf("80s Videos", "90s Videos", "Rahman Videos", "Devotional Videos"),
+                        specs = CarTamilCatalog.VIDEO_SHELVES,
+                        shelves = videoShelves,
+                        loading = videoLoading,
+                        loadingMore = false,
+                        onLoadMore = null,
+                        isOnline = isOnline,
+                        currentSongId = playerState.song?.videoId,
+                        savedIds = savedIds,
+                        activeDownloads = activeDownloads,
+                        isDevotional = false,
+                        isVideoTab = true,
+                        onRefresh = onRefreshVideos,
+                        onJumpDownloads = { onSelectTab(CarTab.DOWNLOADS) },
+                        onPlayFromList = onPlayVideoFromList,
+                        onDownload = onDownloadSong,
+                        onDownloadBulk = onDownloadBulk,
+                        onChipTap = { chip ->
+                            onSearchQueryChange("$chip tamil")
+                            onRunSearch("$chip tamil")
                             onSelectTab(CarTab.SEARCH)
                         },
                     )
@@ -394,9 +417,7 @@ fun CarDashboardScreen(
                         onQueryChange = onSearchQueryChange,
                         onSearch = onRunSearch,
                         onDownloadAll = { onDownloadBulk(searchResults, "Search Results") },
-                        onVoiceTap = {
-                            if (hasMicPermission) onTriggerVoiceNow() else onRequestMicAndStartVoice()
-                        },
+                        onVoiceTap = onManualVoiceAsk,
                         onPlayFromList = onPlayFromList,
                         onDownload = onDownloadSong,
                     )
@@ -404,7 +425,6 @@ fun CarDashboardScreen(
                         palette = palette,
                         hasMicPermission = hasMicPermission,
                         voiceStatus = voiceStatus,
-                        isOnline = isOnline,
                         wakePhrase = wakePhrase,
                         allowBareHello = allowBareHello,
                         alwaysListen = alwaysListen,
@@ -413,9 +433,11 @@ fun CarDashboardScreen(
                         duckForVoice = duckForVoice,
                         allowTelugu = allowTelugu,
                         leftStripPadDp = leftStripPadDp,
+                        bottomBarClearanceDp = bottomBarClearanceDp,
                         nightDimmer = nightDimmer,
                         eqPreset = eqPreset,
                         themeStyle = themeStyle,
+                        appIconColor = appIconColor,
                         onSaveWakePhrase = onSaveWakePhrase,
                         onToggleAllowBareHello = onToggleAllowBareHello,
                         onToggleAlwaysListen = onToggleAlwaysListen,
@@ -424,16 +446,18 @@ fun CarDashboardScreen(
                         onToggleDuckForVoice = onToggleDuckForVoice,
                         onToggleAllowTelugu = onToggleAllowTelugu,
                         onChangeLeftStripPad = onChangeLeftStripPad,
+                        onChangeBottomBarClearance = onChangeBottomBarClearance,
                         onChangeNightDimmer = onChangeNightDimmer,
                         onChangeEqPreset = onChangeEqPreset,
                         onChangeThemeStyle = onChangeThemeStyle,
-                        onGrantMic = onRequestMicAndStartVoice,
-                        onTestMic = onTriggerVoiceNow,
+                        onChangeAppIconColor = onChangeAppIconColor,
+                        onTestInlineMic = onManualVoiceAsk,
+                        onTestSystemMic = onSystemVoiceFallback,
                     )
                 }
             }
 
-            // ---- 3. Persistent Right Liquid-Glass Now-Playing Deck ----
+            // ---- 3. Persistent Right Now-Playing Hero Deck (Pinch-Zoom to Full Screen + Lyrics!) ----
             CarNowPlayingDeck(
                 palette = palette,
                 playerState = playerState,
@@ -443,30 +467,21 @@ fun CarDashboardScreen(
                 wakePhrase = wakePhrase,
                 savedIds = savedIds,
                 activeDownloads = activeDownloads,
-                volumePercent = volPercent,
                 onTogglePlayPause = onTogglePlayPause,
                 onNext = onNext,
                 onPrevious = onPrevious,
                 onSeekTo = onSeekTo,
                 onDownloadCurrent = { playerState.song?.let(onDownloadSong) },
                 onOpenVideo = onOpenVideo,
-                onVolumeChange = ::setVolumePct,
-                onVolumeStep = { delta -> setVolumePct(volPercent + delta) },
-                onMicTap = {
-                    if (!hasMicPermission) onRequestMicAndStartVoice()
-                    else if (voiceStatus.pausedByUser) onToggleVoicePause()
-                    else onTriggerVoiceNow()
-                },
-                onToggleVoicePause = {
-                    if (hasMicPermission) onToggleVoicePause()
-                },
+                onOpenFullPlayer = onOpenFullPlayer,
+                onMicTap = onManualVoiceAsk,
+                onToggleVoicePause = onToggleVoicePause,
                 modifier = Modifier
-                    .weight(1.02f)
+                    .weight(1.0f)
                     .fillMaxHeight(),
             )
         }
 
-        // Optional Night-Driving Screen Dimmer (protects eyes on dark highways!)
         if (nightDimmer > 0.01f) {
             Box(
                 modifier = Modifier
@@ -480,12 +495,8 @@ fun CarDashboardScreen(
         AlertDialog(
             onDismissRequest = { confirmDeleteSong = null },
             containerColor = Color(0xFF1A1418),
-            title = {
-                Text("Remove offline song?", fontFamily = SFProDisplay, color = palette.text, fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Text("Delete \"${song.title}\" from Saved?", fontFamily = SFProDisplay, color = palette.muted)
-            },
+            title = { Text("Remove saved song?", fontFamily = SFProDisplay, color = palette.text, fontWeight = FontWeight.Bold) },
+            text = { Text("Delete \"${song.title}\" from Saved?", fontFamily = SFProDisplay, color = palette.muted) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -517,49 +528,53 @@ private fun CarNavRail(
 ) {
     Column(
         modifier = modifier
-            .then(glassModifier(palette, radius = 26))
-            .padding(vertical = 12.dp, horizontal = 8.dp),
+            .then(glassModifier(palette, radius = 24))
+            .padding(vertical = 8.dp, horizontal = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Brand mark: "LM CAR" cleanly underneath white note mark
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // Brand Header: "ML CAR"
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 4.dp)) {
             Image(
                 painter = painterResource(R.drawable.isaiml_white_note),
-                contentDescription = "LM CAR",
+                contentDescription = "ML CAR",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(28.dp),
             )
-            Spacer(Modifier.height(3.dp))
             Text(
-                text = "LM CAR",
+                text = "ML CAR",
                 fontFamily = SFProDisplay,
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = 9.5.sp,
+                color = Color.White,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.W800,
                 letterSpacing = 1.2.sp,
             )
         }
 
-        // Primary Tabs (with dedicated golden Devotional tab right beside Home!)
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // Smooth scrollable tab stack so ALL 6 bold buttons stay crisp on ANY screen height!
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             CarTab.entries.forEach { tab ->
                 val selected = activeTab == tab
                 val bg by animateColorAsState(
                     targetValue = when {
-                        selected && tab == CarTab.DEVOTIONAL -> palette.gold.copy(alpha = 0.24f)
-                        selected -> palette.accent.copy(alpha = 0.88f)
+                        selected && tab == CarTab.DEVOTIONAL -> palette.gold.copy(alpha = 0.28f)
+                        selected -> palette.accent.copy(alpha = 0.90f)
                         else -> Color.Transparent
                     },
-                    label = "tabBg",
+                    label = "railBg",
                 )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(15.dp))
                         .background(bg)
                         .clickable { onSelectTab(tab) }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     if (tab == CarTab.DEVOTIONAL) {
@@ -571,6 +586,7 @@ private fun CarNavRail(
                     } else {
                         val icon: ImageVector = when (tab) {
                             CarTab.HOME -> Icons.Rounded.Home
+                            CarTab.VIDEOS -> Icons.Rounded.OndemandVideo
                             CarTab.DOWNLOADS -> Icons.Rounded.DownloadDone
                             CarTab.SEARCH -> Icons.Rounded.Search
                             CarTab.SETTINGS -> Icons.Rounded.Settings
@@ -580,10 +596,10 @@ private fun CarNavRail(
                             imageVector = icon,
                             contentDescription = tab.label,
                             tint = if (selected) Color.White else palette.muted,
-                            modifier = Modifier.size(23.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(1.dp))
                     Text(
                         text = if (tab == CarTab.DOWNLOADS && downloadsCount > 0) "$downloadsCount Saved" else tab.label,
                         fontFamily = SFProDisplay,
@@ -592,46 +608,34 @@ private fun CarNavRail(
                             selected -> Color.White
                             else -> palette.muted
                         },
-                        fontSize = 9.5.sp,
-                        fontWeight = if (selected) FontWeight.W700 else FontWeight.W500,
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.W800 else FontWeight.W600,
                         maxLines = 1,
                     )
                 }
             }
         }
 
-        // Authentic 2026/2027 Google Maps 4-color teardrop Pin icon + subtle Wi-Fi dot
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenMaps)
-                    .padding(vertical = 7.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_google_maps_pin),
-                    contentDescription = "Google Maps",
-                    modifier = Modifier.size(28.dp),
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Maps",
-                    fontFamily = SFProDisplay,
-                    color = Color.White,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.W600,
-                )
-            }
-            Icon(
-                imageVector = if (isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
-                contentDescription = if (isOnline) "Online" else "Offline",
-                tint = if (isOnline) Color.White.copy(alpha = 0.80f) else palette.amber,
-                modifier = Modifier.size(16.dp),
+        Spacer(Modifier.height(4.dp))
+        // Pinned authentic Google Maps button (100% VISIBLE above myTVS bottom bar!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.11f))
+                .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenMaps)
+                .padding(vertical = 6.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_google_maps_pin),
+                contentDescription = "Google Maps",
+                modifier = Modifier.size(22.dp),
             )
+            Spacer(Modifier.width(4.dp))
+            Text("Maps", fontFamily = SFProDisplay, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.W700)
         }
     }
 }
@@ -645,11 +649,14 @@ private fun CarShelvesPane(
     specs: List<CarShelfSpec>,
     shelves: Map<String, List<Song>>,
     loading: Boolean,
+    loadingMore: Boolean,
+    onLoadMore: (() -> Unit)?,
     isOnline: Boolean,
     currentSongId: String?,
     savedIds: Set<String>,
     activeDownloads: Map<String, DownloadState>,
     isDevotional: Boolean,
+    isVideoTab: Boolean,
     onRefresh: () -> Unit,
     onJumpDownloads: () -> Unit,
     onPlayFromList: (List<Song>, Int) -> Unit,
@@ -657,6 +664,21 @@ private fun CarShelvesPane(
     onDownloadBulk: (List<Song>, String) -> Unit,
     onChipTap: (String) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    // Endless Scroll trigger: load next batch of Tamil shelves when within 2 rows of bottom!
+    val nearEnd by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && last >= total - 2
+        }
+    }
+    LaunchedEffect(nearEnd, isOnline, loadingMore, onLoadMore) {
+        if (nearEnd && isOnline && !loadingMore && onLoadMore != null) {
+            onLoadMore()
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -668,27 +690,27 @@ private fun CarShelvesPane(
                     text = headerTitle,
                     fontFamily = SFProDisplay,
                     color = if (isDevotional) palette.gold else palette.text,
-                    fontSize = 23.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.W800,
-                    letterSpacing = (-0.5).sp,
+                    letterSpacing = (-0.4).sp,
                 )
                 Text(
                     text = headerSubtitle,
                     fontFamily = SFProDisplay,
                     color = palette.muted,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             IconButton(
                 onClick = onRefresh,
-                modifier = Modifier.size(44.dp).then(glassModifier(palette, radius = 22)),
+                modifier = Modifier.size(40.dp).then(glassModifier(palette, radius = 20)),
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = palette.text, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Refresh, "Refresh", tint = palette.text, modifier = Modifier.size(19.dp))
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -698,19 +720,19 @@ private fun CarShelvesPane(
                 Box(
                     modifier = glassModifier(palette, radius = 999)
                         .clickable { onChipTap(chip) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
                     Text(
                         text = chip,
                         fontFamily = SFProDisplay,
                         color = if (isDevotional) palette.gold else palette.text,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.W600,
                     )
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         if (!isOnline) {
             OfflineCalloutCard(palette = palette, onJumpDownloads = onJumpDownloads)
@@ -721,12 +743,16 @@ private fun CarShelvesPane(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = if (isDevotional) palette.gold else palette.accent)
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        text = if (isDevotional) "Loading Tamil Devotional Songs…" else "Loading Tamil Evergreen Classics…",
+                        text = when {
+                            isDevotional -> "Loading Tamil Devotional Songs…"
+                            isVideoTab -> "Loading Tamil HD Videos…"
+                            else -> "Loading Tamil Classics…"
+                        },
                         fontFamily = SFProDisplay,
                         color = palette.muted,
-                        fontSize = 14.sp,
+                        fontSize = 13.5.sp,
                     )
                 }
             }
@@ -734,11 +760,12 @@ private fun CarShelvesPane(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
         ) {
-            items(specs, key = { it.id }) { spec ->
+            items(specs, key = { it.id }, contentType = { "shelf" }) { spec ->
                 val tracks = shelves[spec.id].orEmpty()
                 if (tracks.isNotEmpty()) {
                     Column {
@@ -748,51 +775,51 @@ private fun CarShelvesPane(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = spec.title,
-                                    fontFamily = SFProDisplay,
-                                    color = palette.text,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.W700,
-                                )
-                                Text(
-                                    text = spec.subtitle,
-                                    fontFamily = SFProDisplay,
-                                    color = palette.muted,
-                                    fontSize = 11.5.sp,
-                                )
+                                Text(spec.title, fontFamily = SFProDisplay, color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.W700)
+                                Text(spec.subtitle, fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.sp)
                             }
-                            // One-tap Bulk Download All for highway trips!
-                            Row(
-                                modifier = glassModifier(palette, radius = 999)
-                                    .clickable { onDownloadBulk(tracks, spec.title) }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Rounded.Download, null, tint = palette.text, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Save All",
-                                    fontFamily = SFProDisplay,
-                                    color = palette.text,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.W600,
-                                )
+                            if (!isVideoTab) {
+                                Row(
+                                    modifier = glassModifier(palette, radius = 999)
+                                        .clickable { onDownloadBulk(tracks, spec.title) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.Download, null, tint = palette.text, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Save All", fontFamily = SFProDisplay, color = palette.text, fontSize = 10.5.sp, fontWeight = FontWeight.W600)
+                                }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            itemsIndexed(tracks, key = { idx, s -> "${spec.id}_${s.videoId}_$idx" }) { idx, song ->
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(
+                                tracks,
+                                key = { idx, s -> "${spec.id}_${s.videoId}_$idx" },
+                                contentType = { _, _ -> "card" },
+                            ) { idx, song ->
                                 CarSongCard(
                                     palette = palette,
                                     song = song,
                                     isCurrent = song.videoId == currentSongId,
                                     isSaved = song.videoId in savedIds,
+                                    isVideo = isVideoTab,
                                     downloadState = activeDownloads[song.videoId],
                                     onPlay = { onPlayFromList(tracks, idx) },
                                     onDownload = { onDownload(song) },
                                 )
                             }
+                        }
+                    }
+                }
+            }
+            if (loadingMore) {
+                item(key = "loading_more") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("Loading more Tamil hits…", fontFamily = SFProDisplay, color = palette.muted, fontSize = 12.5.sp)
                         }
                     }
                 }
@@ -807,22 +834,23 @@ private fun CarSongCard(
     song: Song,
     isCurrent: Boolean,
     isSaved: Boolean,
+    isVideo: Boolean,
     downloadState: DownloadState?,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
 ) {
     Column(
         modifier = Modifier
-            .width(156.dp)
-            .then(glassModifier(palette, radius = 20, active = isCurrent))
+            .width(if (isVideo) 180.dp else 148.dp)
+            .then(glassModifier(palette, radius = 18, active = isCurrent))
             .clickable(onClick = onPlay)
-            .padding(9.dp),
+            .padding(8.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(104.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .height(98.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(palette.glassHigh),
         ) {
             AsyncImage(
@@ -831,52 +859,369 @@ private fun CarSongCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.62f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.30f), CircleShape)
-                    .clickable(enabled = !isSaved && downloadState !is DownloadState.Running) { onDownload() },
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    isSaved -> Icon(Icons.Rounded.CheckCircle, null, tint = palette.green, modifier = Modifier.size(18.dp))
-                    downloadState is DownloadState.Running -> CircularProgressIndicator(
-                        progress = { downloadState.fraction.coerceIn(0.05f, 1f) },
-                        color = palette.accent,
-                        strokeWidth = 2.4.dp,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    downloadState is DownloadState.Queued -> CircularProgressIndicator(
-                        color = palette.amber,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    else -> Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            if (isVideo) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.62f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.66f))
+                        .clickable(enabled = !isSaved && downloadState !is DownloadState.Running) { onDownload() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        isSaved -> Icon(Icons.Rounded.CheckCircle, null, tint = palette.green, modifier = Modifier.size(17.dp))
+                        downloadState is DownloadState.Running -> CircularProgressIndicator(
+                            progress = { downloadState.fraction.coerceIn(0.05f, 1f) },
+                            color = palette.accent,
+                            strokeWidth = 2.2.dp,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        else -> Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = song.title,
-            fontFamily = SFProDisplay,
-            color = palette.text,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.W700,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Spacer(Modifier.height(6.dp))
+        Text(song.title, fontFamily = SFProDisplay, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.W700, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(song.artist, fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun CarNowPlayingDeck(
+    palette: CarPalette,
+    playerState: PlayerState,
+    isOnline: Boolean,
+    voiceStatus: CarVoiceStatus,
+    hasMicPermission: Boolean,
+    wakePhrase: String,
+    savedIds: Set<String>,
+    activeDownloads: Map<String, DownloadState>,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onDownloadCurrent: () -> Unit,
+    onOpenVideo: () -> Unit,
+    onOpenFullPlayer: (FullPlayerRightMode) -> Unit,
+    onMicTap: () -> Unit,
+    onToggleVoicePause: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val song = playerState.song
+    val isSaved = song != null && (song.localUri != null || song.videoId in savedIds)
+    val dlState = song?.videoId?.let { activeDownloads[it] }
+
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubValue by remember { mutableFloatStateOf(0f) }
+    val posMs = playerState.position.positionMs
+    val durMs = playerState.durationMs.coerceAtLeast(1L)
+    val sliderPos = if (scrubbing) scrubValue else (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+
+    val scope = rememberCoroutineScope()
+    val dragX = remember { Animatable(0f) }
+
+    val inf = rememberInfiniteTransition(label = "micPulse")
+    val micPulse by inf.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.09f,
+        animationSpec = infiniteRepeatable(tween(720, easing = LinearEasing), RepeatMode.Reverse),
+        label = "pulse",
+    )
+
+    Column(
+        modifier = modifier
+            .then(glassModifier(palette, radius = 26))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        // Top Bar: Online pill + Expand/Lyrics quick button + BIG Prominent Speak Mic button!
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.09f))
+                    .border(0.7.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(if (isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff, null, tint = if (isOnline) Color.White else palette.amber, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(if (isOnline) "Online" else "Offline", fontFamily = SFProDisplay, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.W600)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Full-screen expand button (same as pinch-zoom!)
+                IconButton(
+                    onClick = { onOpenFullPlayer(FullPlayerRightMode.CONTROLS) },
+                    enabled = song != null,
+                    modifier = Modifier.size(36.dp).then(glassModifier(palette, radius = 18)),
+                ) {
+                    Icon(Icons.Rounded.OpenInFull, "Full Player", tint = Color.White, modifier = Modifier.size(17.dp))
+                }
+                // BIG Reliable Voice Mic Pill (opens Activity-bound mic OR Google Voice dialog!)
+                Row(
+                    modifier = Modifier
+                        .scale(if (voiceStatus.awakeListening) micPulse else 1f)
+                        .clip(CircleShape)
+                        .background(Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep)))
+                        .border(1.dp, Color.White.copy(alpha = 0.36f), CircleShape)
+                        .clickable(onClick = onMicTap)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        if (!hasMicPermission) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                        "Speak",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = when {
+                            !hasMicPermission -> "Enable Mic"
+                            voiceStatus.awakeListening -> "Listening…"
+                            else -> "Ask ML"
+                        },
+                        fontFamily = SFProDisplay,
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.W800,
+                    )
+                }
+            }
+        }
+
+        // Swipe + Pinch-to-Zoom Artwork Thumbnail!
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier
+                    .size(134.dp)
+                    .offset { IntOffset(dragX.value.roundToInt(), 0) }
+                    .graphicsLayer { rotationZ = (dragX.value / 26f).coerceIn(-6f, 6f) }
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(palette.glassHigh)
+                    .border(0.9.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(22.dp))
+                    .pointerInput(song?.videoId) {
+                        detectTransformGestures { _, _, zoom, _ ->
+                            if (zoom > 1.15f && song != null) {
+                                onOpenFullPlayer(FullPlayerRightMode.CONTROLS)
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                if (dragX.value < -85f) onNext()
+                                else if (dragX.value > 85f) onPrevious()
+                                scope.launch { dragX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
+                            },
+                            onDragCancel = { scope.launch { dragX.animateTo(0f, spring()) } },
+                            onHorizontalDrag = { _, d -> scope.launch { dragX.snapTo((dragX.value + d).coerceIn(-140f, 140f)) } },
+                        )
+                    }
+                    .clickable(enabled = song != null) { onOpenFullPlayer(FullPlayerRightMode.CONTROLS) },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (song?.thumbnailUrl != null) {
+                    AsyncImage(model = song.thumbnailUrl, contentDescription = song.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Image(painter = painterResource(R.drawable.isaiml_note_mark), contentDescription = "ML Royal Home", modifier = Modifier.size(72.dp))
+                }
+            }
+            Spacer(Modifier.height(7.dp))
+            Text(
+                text = song?.title ?: "ML Royal Home",
+                fontFamily = SFProDisplay,
+                color = palette.text,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.W800,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = song?.artist ?: "Pinch art to zoom · Swipe to skip",
+                fontFamily = SFProDisplay,
+                color = palette.muted,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+
+        // Scrubber
+        Column(Modifier.fillMaxWidth()) {
+            Slider(
+                value = sliderPos,
+                onValueChange = { scrubbing = true; scrubValue = it },
+                onValueChangeFinished = { scrubbing = false; onSeekTo((scrubValue * durMs).toLong()) },
+                enabled = song != null && durMs > 1L,
+                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent, inactiveTrackColor = Color.White.copy(alpha = 0.20f)),
+                modifier = Modifier.height(22.dp),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatMs(if (scrubbing) (scrubValue * durMs).toLong() else posMs), fontFamily = SFProDisplay, color = palette.muted, fontSize = 10.5.sp)
+                Text(formatMs(playerState.durationMs), fontFamily = SFProDisplay, color = palette.muted, fontSize = 10.5.sp)
+            }
+        }
+
+        // Transport Controls + 1-Tap Save + Lyrics + Native HD Video!
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            IconButton(
+                onClick = onDownloadCurrent,
+                enabled = song != null && !isSaved && dlState !is DownloadState.Running,
+                modifier = Modifier.size(40.dp).then(glassModifier(palette, radius = 20)),
+            ) {
+                when {
+                    isSaved -> Icon(Icons.Rounded.CheckCircle, "Saved", tint = palette.green, modifier = Modifier.size(19.dp))
+                    dlState is DownloadState.Running -> CircularProgressIndicator(progress = { dlState.fraction.coerceIn(0.05f, 1f) }, color = palette.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(18.dp))
+                    else -> Icon(Icons.Rounded.Download, "Download", tint = Color.White, modifier = Modifier.size(19.dp))
+                }
+            }
+            IconButton(
+                onClick = onPrevious,
+                modifier = Modifier.size(50.dp).then(glassModifier(palette, radius = 25)),
+            ) { Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(30.dp)) }
+
+            Box(
+                modifier = Modifier
+                    .size(62.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(palette.accent, palette.accentDeep)))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                    .clickable(onClick = onTogglePlayPause),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (playerState.isLoading) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.6.dp, modifier = Modifier.size(24.dp))
+                } else {
+                    Icon(if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause", tint = Color.White, modifier = Modifier.size(36.dp))
+                }
+            }
+
+            IconButton(
+                onClick = onNext,
+                modifier = Modifier.size(50.dp).then(glassModifier(palette, radius = 25)),
+            ) { Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(30.dp)) }
+
+            IconButton(
+                onClick = { onOpenFullPlayer(FullPlayerRightMode.LYRICS) },
+                enabled = song != null,
+                modifier = Modifier.size(40.dp).then(glassModifier(palette, radius = 20)),
+            ) { Icon(Icons.Rounded.Lyrics, "Lyrics", tint = Color.White, modifier = Modifier.size(19.dp)) }
+        }
+
+        // Isolated Volume Capsule (prevents dashboard recomposition lag!)
+        CarVolumeCapsule(palette = palette)
+
+        // Voice status + compact Video trigger pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.32f))
+                    .clickable(onClick = onToggleVoicePause)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = voiceStatus.statusText,
+                    fontFamily = SFProDisplay,
+                    color = if (voiceStatus.awakeListening) palette.accent else palette.muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isOnline && song != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable(onClick = onOpenVideo)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.OndemandVideo, "HD Video", tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Video", fontFamily = SFProDisplay, color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.W700)
+                }
+            }
+        }
+    }
+}
+
+/** Isolated volume polling widget so updating volume NEVER recomposes the scrolling Home shelves! */
+@Composable
+private fun CarVolumeCapsule(palette: CarPalette) {
+    val context = LocalContext.current
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val maxVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    var volPercent by remember {
+        mutableIntStateOf((audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / maxVol).toInt())
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            volPercent = (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / maxVol).toInt()
+            delay(600L)
+        }
+    }
+    fun setPct(pct: Int) {
+        val idx = (maxVol * (pct.coerceIn(0, 100) / 100f)).roundToInt()
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
+        volPercent = (idx * 100f / maxVol).toInt()
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(0.7.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = { setPct(volPercent - 12) }, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.AutoMirrored.Rounded.VolumeDown, "Vol Down", tint = Color.White, modifier = Modifier.size(19.dp))
+        }
+        Slider(
+            value = volPercent / 100f,
+            onValueChange = { setPct((it * 100f).toInt()) },
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent, inactiveTrackColor = Color.White.copy(alpha = 0.20f)),
+            modifier = Modifier.weight(1f).height(20.dp),
         )
-        Text(
-            text = song.artist,
-            fontFamily = SFProDisplay,
-            color = palette.muted,
-            fontSize = 11.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        IconButton(onClick = { setPct(volPercent + 12) }, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Vol Up", tint = Color.White, modifier = Modifier.size(19.dp))
+        }
+        Text("$volPercent%", fontFamily = SFProDisplay, color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.W700, modifier = Modifier.width(34.dp), textAlign = TextAlign.End)
     }
 }
 
@@ -894,32 +1239,13 @@ private fun CarDownloadsPane(
     var filter by remember { mutableStateOf("") }
     val filtered = remember(downloads, filter) {
         if (filter.isBlank()) downloads
-        else downloads.filter {
-            it.title.contains(filter, ignoreCase = true) ||
-                it.artist.contains(filter, ignoreCase = true)
-        }
+        else downloads.filter { it.title.contains(filter, ignoreCase = true) || it.artist.contains(filter, ignoreCase = true) }
     }
-
     Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    text = if (isOnline) "Saved Offline (${downloads.size})" else "Offline Mode · Saved (${downloads.size})",
-                    fontFamily = SFProDisplay,
-                    color = palette.text,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.W800,
-                )
-                Text(
-                    text = "Say \"$wakePhrase\" + song name for instant offline playback",
-                    fontFamily = SFProDisplay,
-                    color = if (isOnline) palette.muted else palette.amber,
-                    fontSize = 12.sp,
-                )
+                Text(if (isOnline) "Saved Offline (${downloads.size})" else "Offline Mode · Saved (${downloads.size})", fontFamily = SFProDisplay, color = palette.text, fontSize = 21.sp, fontWeight = FontWeight.W800)
+                Text("Say \"$wakePhrase\" + song name anytime", fontFamily = SFProDisplay, color = if (isOnline) palette.muted else palette.amber, fontSize = 11.5.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (downloads.isNotEmpty()) {
@@ -927,85 +1253,44 @@ private fun CarDownloadsPane(
                         onClick = { onPlayFromList(downloads, 0) },
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Play All", fontFamily = SFProDisplay, fontWeight = FontWeight.W700)
                     }
                 }
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.size(44.dp).then(glassModifier(palette, radius = 22)),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = palette.text)
+                IconButton(onClick = onRefresh, modifier = Modifier.size(40.dp).then(glassModifier(palette, radius = 20))) {
+                    Icon(Icons.Rounded.Refresh, "Reload", tint = palette.text)
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = filter,
             onValueChange = { filter = it },
             placeholder = { Text("Filter saved songs…", fontFamily = SFProDisplay, color = palette.muted) },
             leadingIcon = { Icon(Icons.Rounded.Search, null, tint = palette.muted) },
             singleLine = true,
-            shape = RoundedCornerShape(18.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = palette.accent,
-                unfocusedBorderColor = palette.borderBottom,
-                focusedTextColor = palette.text,
-                unfocusedTextColor = palette.text,
-                focusedContainerColor = palette.glass,
-                unfocusedContainerColor = palette.glass,
-            ),
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = palette.accent, unfocusedBorderColor = palette.borderBottom, focusedTextColor = palette.text, unfocusedTextColor = palette.text, focusedContainerColor = palette.glass, unfocusedContainerColor = palette.glass),
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(12.dp))
-
+        Spacer(Modifier.height(10.dp))
         if (filtered.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.MusicNote, null, tint = palette.muted, modifier = Modifier.size(54.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = if (downloads.isEmpty()) "No offline songs saved yet" else "No matching songs",
-                        fontFamily = SFProDisplay,
-                        color = palette.text,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.W700,
-                    )
-                    Text(
-                        text = "Tap Download on any song or \"Save All\" on any Tamil shelf.",
-                        fontFamily = SFProDisplay,
-                        color = palette.muted,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                    )
+                    Icon(Icons.Rounded.MusicNote, null, tint = palette.muted, modifier = Modifier.size(48.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("No saved songs found", fontFamily = SFProDisplay, color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.W700)
                 }
             }
             return@Column
         }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
-        ) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             itemsIndexed(filtered, key = { idx, s -> "${s.localUri ?: s.videoId}_$idx" }) { idx, song ->
-                val isCurrent = currentSong != null &&
-                    ((song.localUri != null && song.localUri == currentSong.localUri) || song.videoId == currentSong.videoId)
-                CarSongRow(
-                    palette = palette,
-                    song = song,
-                    isCurrent = isCurrent,
-                    isSaved = true,
-                    downloadState = null,
-                    showDelete = song.localUri != null && !song.videoId.startsWith("local:"),
-                    onPlay = { onPlayFromList(filtered, idx) },
-                    onDownload = {},
-                    onDelete = { onRequestDelete(song) },
-                )
+                val isCurrent = currentSong != null && ((song.localUri != null && song.localUri == currentSong.localUri) || song.videoId == currentSong.videoId)
+                CarSongRow(palette, song, isCurrent, true, null, song.localUri != null && !song.videoId.startsWith("local:"), { onPlayFromList(filtered, idx) }, {}, { onRequestDelete(song) })
             }
         }
     }
@@ -1029,130 +1314,58 @@ private fun CarSearchPane(
     onDownload: (Song) -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = {
-                    Text(
-                        if (isOnline) "Search Tamil / Telugu on request…" else "Search saved offline songs…",
-                        fontFamily = SFProDisplay,
-                        color = palette.muted,
-                    )
-                },
+                placeholder = { Text(if (isOnline) "Search Tamil / Telugu on request…" else "Search saved offline…", fontFamily = SFProDisplay, color = palette.muted) },
                 leadingIcon = { Icon(Icons.Rounded.Search, null, tint = palette.accent) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
-                shape = RoundedCornerShape(18.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = palette.accent,
-                    unfocusedBorderColor = palette.borderBottom,
-                    focusedTextColor = palette.text,
-                    unfocusedTextColor = palette.text,
-                    focusedContainerColor = palette.glass,
-                    unfocusedContainerColor = palette.glass,
-                ),
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = palette.accent, unfocusedBorderColor = palette.borderBottom, focusedTextColor = palette.text, unfocusedTextColor = palette.text, focusedContainerColor = palette.glass, unfocusedContainerColor = palette.glass),
                 modifier = Modifier.weight(1f),
             )
-            Button(
-                onClick = { onSearch(query) },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
-                modifier = Modifier.height(52.dp),
-            ) {
-                Text("Go", fontFamily = SFProDisplay, fontWeight = FontWeight.W700, fontSize = 15.sp)
+            Button(onClick = { onSearch(query) }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White), modifier = Modifier.height(50.dp)) {
+                Text("Go", fontFamily = SFProDisplay, fontWeight = FontWeight.W700)
             }
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .then(glassModifier(palette, radius = 26, active = true))
-                    .clickable(onClick = onVoiceTap),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Mic, contentDescription = "Voice", tint = palette.accent, modifier = Modifier.size(26.dp))
+            Box(modifier = Modifier.size(50.dp).then(glassModifier(palette, radius = 25, active = true)).clickable(onClick = onVoiceTap), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Mic, "Voice", tint = palette.accent, modifier = Modifier.size(24.dp))
             }
         }
-        Spacer(Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CarTamilCatalog.QUICK_VOICE_CHIPS.forEach { chip ->
-                    Box(
-                        modifier = glassModifier(palette, radius = 999)
-                            .clickable {
-                                onQueryChange(chip)
-                                onSearch(chip)
-                            }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                    ) {
-                        Text(chip, fontFamily = SFProDisplay, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.W600)
+                    Box(modifier = glassModifier(palette, radius = 999).clickable { onQueryChange(chip); onSearch(chip) }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(chip, fontFamily = SFProDisplay, color = palette.text, fontSize = 11.5.sp, fontWeight = FontWeight.W600)
                     }
                 }
             }
             if (results.isNotEmpty() && isOnline) {
                 Spacer(Modifier.width(8.dp))
-                Row(
-                    modifier = glassModifier(palette, radius = 999)
-                        .clickable(onClick = onDownloadAll)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Download, null, tint = palette.text, modifier = Modifier.size(14.dp))
+                Row(modifier = glassModifier(palette, radius = 999).clickable(onClick = onDownloadAll).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Download, null, tint = palette.text, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Save All", fontFamily = SFProDisplay, color = palette.text, fontSize = 11.5.sp, fontWeight = FontWeight.W600)
+                    Text("Save All", fontFamily = SFProDisplay, color = palette.text, fontSize = 11.sp, fontWeight = FontWeight.W600)
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
-
+        Spacer(Modifier.height(10.dp))
         if (loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = palette.accent)
-            }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = palette.accent) }
             return@Column
         }
         if (results.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (query.isBlank()) "Say \"Hello ML\" or tap any Tamil chip above"
-                    else "No Tamil/Telugu matches for \"$query\"",
-                    fontFamily = SFProDisplay,
-                    color = palette.muted,
-                    fontSize = 15.sp,
-                    textAlign = TextAlign.Center,
-                )
+                Text(if (query.isBlank()) "Tap Mic or pick a Tamil chip above" else "No Tamil/Telugu matches for \"$query\"", fontFamily = SFProDisplay, color = palette.muted, fontSize = 14.sp)
             }
             return@Column
         }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
-        ) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             itemsIndexed(results, key = { idx, s -> "${s.videoId}_$idx" }) { idx, song ->
-                CarSongRow(
-                    palette = palette,
-                    song = song,
-                    isCurrent = song.videoId == currentSongId,
-                    isSaved = song.videoId in savedIds,
-                    downloadState = activeDownloads[song.videoId],
-                    showDelete = false,
-                    onPlay = { onPlayFromList(results, idx) },
-                    onDownload = { onDownload(song) },
-                    onDelete = {},
-                )
+                CarSongRow(palette, song, song.videoId == currentSongId, song.videoId in savedIds, activeDownloads[song.videoId], false, { onPlayFromList(results, idx) }, { onDownload(song) }, {})
             }
         }
     }
@@ -1173,411 +1386,33 @@ private fun CarSongRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(glassModifier(palette, radius = 18, active = isCurrent))
+            .then(glassModifier(palette, radius = 16, active = isCurrent))
             .clickable(onClick = onPlay)
-            .padding(10.dp),
+            .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(
-            model = song.thumbnailUrl,
-            contentDescription = song.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(palette.glassHigh),
-        )
-        Spacer(Modifier.width(12.dp))
+        AsyncImage(model = song.thumbnailUrl, contentDescription = song.title, contentScale = ContentScale.Crop, modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp)).background(palette.glassHigh))
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = song.title,
-                fontFamily = SFProDisplay,
-                color = if (isCurrent) Color.White else palette.text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.W700,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = song.artist,
-                fontFamily = SFProDisplay,
-                color = palette.muted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(song.title, fontFamily = SFProDisplay, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.W700, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.artist, fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (isSaved) {
-            Icon(Icons.Rounded.CloudDone, contentDescription = "Saved", tint = palette.green, modifier = Modifier.size(21.dp))
+            Icon(Icons.Rounded.CloudDone, "Saved", tint = palette.green, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
         } else {
-            IconButton(
-                onClick = onDownload,
-                enabled = downloadState !is DownloadState.Running,
-                modifier = Modifier.size(46.dp).then(glassModifier(palette, radius = 23)),
-            ) {
+            IconButton(onClick = onDownload, enabled = downloadState !is DownloadState.Running, modifier = Modifier.size(42.dp).then(glassModifier(palette, radius = 21))) {
                 when (downloadState) {
-                    is DownloadState.Running -> CircularProgressIndicator(
-                        progress = { downloadState.fraction.coerceIn(0.05f, 1f) },
-                        color = palette.accent,
-                        strokeWidth = 2.4.dp,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    is DownloadState.Queued -> CircularProgressIndicator(
-                        color = palette.amber,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    else -> Icon(Icons.Rounded.Download, contentDescription = "Download", tint = palette.text)
+                    is DownloadState.Running -> CircularProgressIndicator(progress = { downloadState.fraction.coerceIn(0.05f, 1f) }, color = palette.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(18.dp))
+                    else -> Icon(Icons.Rounded.Download, "Save", tint = palette.text, modifier = Modifier.size(19.dp))
                 }
             }
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
         }
         if (showDelete) {
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)),
-            ) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = palette.accent)
+            IconButton(onClick = onDelete, modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))) {
+                Icon(Icons.Rounded.DeleteOutline, "Delete", tint = palette.accent, modifier = Modifier.size(19.dp))
             }
-        }
-    }
-}
-
-@Composable
-private fun CarNowPlayingDeck(
-    palette: CarPalette,
-    playerState: PlayerState,
-    isOnline: Boolean,
-    voiceStatus: CarVoiceStatus,
-    hasMicPermission: Boolean,
-    wakePhrase: String,
-    savedIds: Set<String>,
-    activeDownloads: Map<String, DownloadState>,
-    volumePercent: Int,
-    onTogglePlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
-    onSeekTo: (Long) -> Unit,
-    onDownloadCurrent: () -> Unit,
-    onOpenVideo: () -> Unit,
-    onVolumeChange: (Int) -> Unit,
-    onVolumeStep: (Int) -> Unit,
-    onMicTap: () -> Unit,
-    onToggleVoicePause: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val song = playerState.song
-    val isSaved = song != null && (song.localUri != null || song.videoId in savedIds)
-    val dlState = song?.videoId?.let { activeDownloads[it] }
-
-    var scrubbing by remember { mutableStateOf(false) }
-    var scrubValue by remember { mutableFloatStateOf(0f) }
-    val posMs = playerState.position.positionMs
-    val durMs = playerState.durationMs.coerceAtLeast(1L)
-    val sliderPos = if (scrubbing) scrubValue else (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-
-    // Swipe Thumbnail Left/Right -> Next / Previous Song!
-    val scope = rememberCoroutineScope()
-    val dragX = remember { Animatable(0f) }
-
-    val inf = rememberInfiniteTransition(label = "micOrb")
-    val micPulse by inf.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.10f,
-        animationSpec = infiniteRepeatable(tween(750, easing = LinearEasing), RepeatMode.Reverse),
-        label = "scale",
-    )
-
-    Column(
-        modifier = modifier
-            .then(glassModifier(palette, radius = 30))
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        // Top Row: Minimal authentic Wi-Fi pill + BIG prominent Mic Button!
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.09f))
-                    .border(0.7.dp, Color.White.copy(alpha = 0.20f), CircleShape)
-                    .padding(horizontal = 11.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = if (isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
-                    contentDescription = null,
-                    tint = if (isOnline) Color.White else palette.amber,
-                    modifier = Modifier.size(14.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (isOnline) "Online" else "Offline",
-                    fontFamily = SFProDisplay,
-                    color = if (isOnline) Color.White.copy(alpha = 0.90f) else palette.amber,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.W600,
-                )
-            }
-
-            // BIG Drive-Safe Prominent Mic Pill ("Enable Mic" / "Hello ML" / Listening!)
-            Row(
-                modifier = Modifier
-                    .scale(if (voiceStatus.awakeListening) micPulse else 1f)
-                    .clip(CircleShape)
-                    .background(
-                        if (voiceStatus.awakeListening) Brush.horizontalGradient(listOf(palette.accent, palette.accentDeep))
-                        else Brush.horizontalGradient(listOf(palette.accent.copy(alpha = 0.28f), Color.White.copy(alpha = 0.14f))),
-                    )
-                    .border(1.dp, palette.accent.copy(alpha = 0.78f), CircleShape)
-                    .clickable(onClick = onMicTap)
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    if (voiceStatus.pausedByUser || !hasMicPermission) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                    contentDescription = "Voice Mic",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = when {
-                        !hasMicPermission -> "Enable Mic"
-                        voiceStatus.pausedByUser -> "Tap to Speak"
-                        voiceStatus.awakeListening -> "Listening…"
-                        else -> "Speak"
-                    },
-                    fontFamily = SFProDisplay,
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.W700,
-                )
-            }
-        }
-
-        // Swipeable Album Artwork (Swipe Left = Next, Swipe Right = Previous!)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                modifier = Modifier
-                    .size(152.dp)
-                    .offset { IntOffset(dragX.value.roundToInt(), 0) }
-                    .graphicsLayer { rotationZ = (dragX.value / 28f).coerceIn(-6f, 6f) }
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(palette.glassHigh)
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(26.dp))
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragEnd = {
-                                val dx = dragX.value
-                                if (dx < -95f) onNext()
-                                else if (dx > 95f) onPrevious()
-                                scope.launch { dragX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
-                            },
-                            onDragCancel = {
-                                scope.launch { dragX.animateTo(0f, spring()) }
-                            },
-                            onHorizontalDrag = { _, dragAmount ->
-                                scope.launch { dragX.snapTo((dragX.value + dragAmount).coerceIn(-160f, 160f)) }
-                            },
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (song?.thumbnailUrl != null) {
-                    AsyncImage(
-                        model = song.thumbnailUrl,
-                        contentDescription = song.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(R.drawable.isaiml_note_mark),
-                        contentDescription = "LM Royal Home",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(86.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = song?.title ?: "LM Royal Home",
-                fontFamily = SFProDisplay,
-                color = palette.text,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.W800,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = song?.artist ?: "Swipe art to skip · Say \"$wakePhrase\"",
-                fontFamily = SFProDisplay,
-                color = palette.muted,
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-        }
-
-        // Scrubber
-        Column(Modifier.fillMaxWidth()) {
-            Slider(
-                value = sliderPos,
-                onValueChange = { scrubbing = true; scrubValue = it },
-                onValueChangeFinished = {
-                    scrubbing = false
-                    onSeekTo((scrubValue * durMs).toLong())
-                },
-                enabled = song != null && durMs > 1L,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = palette.accent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.20f),
-                ),
-                modifier = Modifier.height(24.dp),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatMs(if (scrubbing) (scrubValue * durMs).toLong() else posMs), fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.sp)
-                Text(formatMs(playerState.durationMs), fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.sp)
-            }
-        }
-
-        // Mobile-Quality Drive-Safe Transport Row + Easy 1-Tap Save + Full-Screen HD Video!
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            // 1-Tap Download Song Button RIGHT inside Now Playing!
-            IconButton(
-                onClick = onDownloadCurrent,
-                enabled = song != null && !isSaved && dlState !is DownloadState.Running,
-                modifier = Modifier.size(46.dp).then(glassModifier(palette, radius = 23)),
-            ) {
-                when {
-                    isSaved -> Icon(Icons.Rounded.CheckCircle, "Saved", tint = palette.green, modifier = Modifier.size(22.dp))
-                    dlState is DownloadState.Running -> CircularProgressIndicator(
-                        progress = { dlState.fraction.coerceIn(0.05f, 1f) },
-                        color = palette.accent,
-                        strokeWidth = 2.4.dp,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    else -> Icon(Icons.Rounded.Download, "Download", tint = Color.White, modifier = Modifier.size(22.dp))
-                }
-            }
-
-            IconButton(
-                onClick = onPrevious,
-                modifier = Modifier.size(56.dp).then(glassModifier(palette, radius = 28)),
-            ) {
-                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(34.dp))
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(70.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(palette.accent, palette.accentDeep)))
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                    .clickable(onClick = onTogglePlayPause),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (playerState.isLoading) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(28.dp))
-                } else {
-                    Icon(
-                        if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = "Play or Pause",
-                        tint = Color.White,
-                        modifier = Modifier.size(40.dp),
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onNext,
-                modifier = Modifier.size(56.dp).then(glassModifier(palette, radius = 28)),
-            ) {
-                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(34.dp))
-            }
-
-            // Full-Screen HD Video Button RIGHT inside Now Playing!
-            IconButton(
-                onClick = onOpenVideo,
-                enabled = song != null && isOnline,
-                modifier = Modifier.size(46.dp).then(glassModifier(palette, radius = 23)),
-            ) {
-                Icon(
-                    Icons.Rounded.OndemandVideo,
-                    contentDescription = "Play HD Video",
-                    tint = if (song != null && isOnline) Color.White else palette.muted.copy(alpha = 0.45f),
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-
-        // Mobile-Style Frosted Volume Capsule with live %
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(0.7.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { onVolumeStep(-12) }, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.VolumeDown, "Volume Down", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
-            Slider(
-                value = volumePercent / 100f,
-                onValueChange = { onVolumeChange((it * 100f).toInt()) },
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = palette.accent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.20f),
-                ),
-                modifier = Modifier.weight(1f).height(22.dp),
-            )
-            IconButton(onClick = { onVolumeStep(+12) }, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Volume Up", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
-            Text(
-                text = "$volumePercent%",
-                fontFamily = SFProDisplay,
-                color = Color.White.copy(alpha = 0.88f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.W700,
-                modifier = Modifier.width(34.dp),
-                textAlign = TextAlign.End,
-            )
-        }
-
-        // Live Voice Feedback Strip (tap to pause/resume background listener)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.Black.copy(alpha = 0.30f))
-                .clickable(onClick = onToggleVoicePause)
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = voiceStatus.statusText,
-                fontFamily = SFProDisplay,
-                color = if (voiceStatus.awakeListening) palette.accent else palette.muted,
-                fontSize = 11.5.sp,
-                fontWeight = if (voiceStatus.awakeListening) FontWeight.W700 else FontWeight.W500,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
@@ -1587,7 +1422,6 @@ private fun CarSettingsPane(
     palette: CarPalette,
     hasMicPermission: Boolean,
     voiceStatus: CarVoiceStatus,
-    isOnline: Boolean,
     wakePhrase: String,
     allowBareHello: Boolean,
     alwaysListen: Boolean,
@@ -1596,9 +1430,11 @@ private fun CarSettingsPane(
     duckForVoice: Boolean,
     allowTelugu: Boolean,
     leftStripPadDp: Int,
+    bottomBarClearanceDp: Int,
     nightDimmer: Float,
     eqPreset: String,
     themeStyle: String,
+    appIconColor: String,
     onSaveWakePhrase: (String) -> Unit,
     onToggleAllowBareHello: (Boolean) -> Unit,
     onToggleAlwaysListen: (Boolean) -> Unit,
@@ -1607,229 +1443,173 @@ private fun CarSettingsPane(
     onToggleDuckForVoice: (Boolean) -> Unit,
     onToggleAllowTelugu: (Boolean) -> Unit,
     onChangeLeftStripPad: (Int) -> Unit,
+    onChangeBottomBarClearance: (Int) -> Unit,
     onChangeNightDimmer: (Float) -> Unit,
     onChangeEqPreset: (String) -> Unit,
     onChangeThemeStyle: (String) -> Unit,
-    onGrantMic: () -> Unit,
-    onTestMic: () -> Unit,
+    onChangeAppIconColor: (String) -> Unit,
+    onTestInlineMic: () -> Unit,
+    onTestSystemMic: () -> Unit,
 ) {
     var wakeDraft by remember(wakePhrase) { mutableStateOf(wakePhrase) }
     val context = LocalContext.current
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("LM Royal Home Settings", fontFamily = SFProDisplay, color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.W800)
-        Text("myTVS Smart Track AP-92 · Full Car Customization", fontFamily = SFProDisplay, color = palette.muted, fontSize = 12.sp)
+        Text("ML Royal Home Settings", fontFamily = SFProDisplay, color = palette.text, fontSize = 21.sp, fontWeight = FontWeight.W800)
+        Text("myTVS Smart Track AP-92 · Full Customization", fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.5.sp)
 
-        // Wake Word Card
-        Column(modifier = glassModifier(palette, radius = 22).fillMaxWidth().padding(14.dp)) {
-            Text("Voice Wake Word", fontFamily = SFProDisplay, color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.W700)
-            Text("Works inside Home, Devotional, Saved, AND over Google Maps.", fontFamily = SFProDisplay, color = palette.muted, fontSize = 12.sp)
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Colored App Icon Picker (changes real home-screen launcher icon immediately!)
+        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
+            Text("App Icon Color", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.5.sp, fontWeight = FontWeight.W700)
+            Text("Changes the Isai ML Car icon on your myTVS home screen immediately.", fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.5.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(
+                    "red" to Color(0xFFFF375F),
+                    "black" to Color(0xFF1C1C22),
+                    "white" to Color(0xFFF5F5F7),
+                    "purple" to Color(0xFFA855F7),
+                    "blue" to Color(0xFF2563EB),
+                    "gold" to Color(0xFFF5C96B),
+                ).forEach { (key, swatch) ->
+                    val selected = appIconColor == key
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable {
+                            onChangeAppIconColor(key)
+                            Toast.makeText(context, "App icon switched to ${key.uppercase()}!", Toast.LENGTH_SHORT).show()
+                        },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(swatch)
+                                .border(if (selected) 2.5.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = if (key == "white" || key == "gold") Color.Black else Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(key.replaceFirstChar { it.uppercase() }, fontFamily = SFProDisplay, color = Color.White, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+
+        // Voice Wake Word & Diagnostic buttons
+        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
+            Text("Voice Control & Wake Word", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.5.sp, fontWeight = FontWeight.W700)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = wakeDraft,
                     onValueChange = { wakeDraft = it },
                     placeholder = { Text("hello ml") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.accent,
-                        unfocusedBorderColor = palette.borderBottom,
-                        focusedTextColor = palette.text,
-                        unfocusedTextColor = palette.text,
-                        focusedContainerColor = Color.Black.copy(alpha = 0.25f),
-                        unfocusedContainerColor = Color.Black.copy(alpha = 0.25f),
-                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = palette.accent, unfocusedBorderColor = palette.borderBottom, focusedTextColor = palette.text, unfocusedTextColor = palette.text),
                     modifier = Modifier.weight(1f),
                 )
-                Button(
-                    onClick = {
-                        onSaveWakePhrase(wakeDraft)
-                        Toast.makeText(context, "Wake word saved!", Toast.LENGTH_SHORT).show()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.height(50.dp),
-                ) { Text("Save", fontFamily = SFProDisplay, fontWeight = FontWeight.W700) }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!hasMicPermission) {
-                    Button(
-                        onClick = onGrantMic,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
-                    ) { Text("Allow Microphone", fontFamily = SFProDisplay, fontWeight = FontWeight.W700) }
-                } else {
-                    OutlinedButton(onClick = onTestMic) {
-                        Icon(Icons.Rounded.Mic, null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Test Voice", fontFamily = SFProDisplay, color = palette.text)
-                    }
-                }
-                Text(
-                    text = if (voiceStatus.onDeviceOfflineAvailable) "Offline Speech Ready" else "Download Google Offline Speech Pack for offline voice",
-                    fontFamily = SFProDisplay,
-                    color = if (voiceStatus.onDeviceOfflineAvailable) palette.green else palette.amber,
-                    fontSize = 11.sp,
-                )
-            }
-        }
-
-        // Studio Car EQ Presets (connected live to EqualizerProcessor!)
-        Column(modifier = glassModifier(palette, radius = 22).fillMaxWidth().padding(14.dp)) {
-            Text("Studio Car Audio EQ", fontFamily = SFProDisplay, color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.W700)
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    "BASS_BOOST" to "Deep Bass",
-                    "VOCAL" to "Vocal Clear",
-                    "LOUDNESS" to "Loudness",
-                    "ACOUSTIC" to "Warm Highway",
-                    "LATE_NIGHT" to "Night Soft",
-                    "FLAT" to "Studio Flat",
-                ).forEach { (key, label) ->
-                    val active = eqPreset == key
-                    Box(
-                        modifier = glassModifier(palette, radius = 999, active = active)
-                            .clickable { onChangeEqPreset(key) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(label, fontFamily = SFProDisplay, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.W600)
-                    }
+                Button(onClick = { onSaveWakePhrase(wakeDraft); Toast.makeText(context, "Saved!", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White), modifier = Modifier.height(48.dp)) {
+                    Text("Save", fontFamily = SFProDisplay, fontWeight = FontWeight.W700)
                 }
             }
-        }
-
-        // Liquid-Glass Theme Style Picker
-        Column(modifier = glassModifier(palette, radius = 22).fillMaxWidth().padding(14.dp)) {
-            Text("Dashboard Glass Theme", fontFamily = SFProDisplay, color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.W700)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    "obsidian_glass" to "Obsidian Glass",
-                    "crimson_royal" to "Crimson Royal",
-                    "midnight_gold" to "Midnight Gold",
-                ).forEach { (key, label) ->
-                    val active = themeStyle == key
-                    Box(
-                        modifier = glassModifier(palette, radius = 999, active = active)
-                            .clickable { onChangeThemeStyle(key) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
+                Button(onClick = onTestInlineMic, colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White)) {
+                    Text("Test Mic", fontFamily = SFProDisplay, fontWeight = FontWeight.W700)
+                }
+                OutlinedButton(onClick = onTestSystemMic) {
+                    Text("Google Voice Dialog", fontFamily = SFProDisplay, color = Color.White)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(voiceStatus.statusText, fontFamily = SFProDisplay, color = if (voiceStatus.onDeviceOfflineAvailable) palette.green else palette.amber, fontSize = 11.sp)
+        }
+
+        // Studio Car EQ
+        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
+            Text("Studio Car Audio EQ", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.5.sp, fontWeight = FontWeight.W700)
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("BASS_BOOST" to "Deep Bass", "VOCAL" to "Vocal Clear", "LOUDNESS" to "Loudness", "ACOUSTIC" to "Warm Highway", "LATE_NIGHT" to "Night Soft", "FLAT" to "Studio Flat").forEach { (key, label) ->
+                    Box(modifier = glassModifier(palette, radius = 999, active = eqPreset == key).clickable { onChangeEqPreset(key) }.padding(horizontal = 13.dp, vertical = 7.dp)) {
                         Text(label, fontFamily = SFProDisplay, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.W600)
                     }
                 }
             }
         }
 
-        CarSettingToggle(palette, "Wake with bare \"Hello\"", "Opens mic when you say \"Hello\" OR \"$wakePhrase\".", allowBareHello, onToggleAllowBareHello)
-        CarSettingToggle(palette, "Always-On Background Voice", "Listens smoothly over Google Maps with Anti-Stutter Audio Guard.", alwaysListen, onToggleAlwaysListen)
-        CarSettingToggle(palette, "Allow Telugu Only on Request", "Default is strictly Tamil. Plays Telugu only when you ask for Telugu. Zero Hindi/English.", allowTelugu, onToggleAllowTelugu)
-        CarSettingToggle(palette, "Auto-Open Saved Offline", "Opens straight to Saved songs when there is no internet.", autoOffline, onToggleAutoOffline)
-        CarSettingToggle(palette, "Duck Music While Speaking", "Gently lowers volume while listening to commands.", duckForVoice, onToggleDuckForVoice)
-        CarSettingToggle(palette, "Voice Reply Confirmation", "Speaks brief confirmation (\"Playing\", \"Volume 40%\").", ttsReply, onToggleTtsReply)
+        // Theme Picker
+        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
+            Text("Dashboard Glass Theme", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.5.sp, fontWeight = FontWeight.W700)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("obsidian_glass" to "Obsidian Glass", "crimson_royal" to "Crimson Royal", "midnight_gold" to "Midnight Gold").forEach { (key, label) ->
+                    Box(modifier = glassModifier(palette, radius = 999, active = themeStyle == key).clickable { onChangeThemeStyle(key) }.padding(horizontal = 13.dp, vertical = 7.dp)) {
+                        Text(label, fontFamily = SFProDisplay, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.W600)
+                    }
+                }
+            }
+        }
 
-        // Left Bezel Pad + Night Dimmer Sliders
-        Column(modifier = glassModifier(palette, radius = 22).fillMaxWidth().padding(14.dp)) {
+        // myTVS AP-92 Screen Safe Margin Sliders!
+        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Left Bezel Safe Space (myTVS Strip)", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.W600)
+                Text("Bottom Bar Clearance (myTVS Power/Home Bar)", fontFamily = SFProDisplay, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.W600)
+                Text("${bottomBarClearanceDp}dp", fontFamily = SFProDisplay, color = palette.accent, fontWeight = FontWeight.W700)
+            }
+            Slider(value = bottomBarClearanceDp.toFloat(), onValueChange = { onChangeBottomBarClearance(it.toInt()) }, valueRange = 0f..96f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Left Bezel Safe Space", fontFamily = SFProDisplay, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.W600)
                 Text("${leftStripPadDp}dp", fontFamily = SFProDisplay, color = palette.accent, fontWeight = FontWeight.W700)
             }
-            Slider(
-                value = leftStripPadDp.toFloat(),
-                onValueChange = { onChangeLeftStripPad(it.toInt()) },
-                valueRange = 0f..48f,
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent),
-            )
-            Spacer(Modifier.height(6.dp))
+            Slider(value = leftStripPadDp.toFloat(), onValueChange = { onChangeLeftStripPad(it.toInt()) }, valueRange = 0f..48f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Night Driving Screen Dimmer", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.W600)
+                Text("Night Driving Dimmer", fontFamily = SFProDisplay, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.W600)
                 Text("${(nightDimmer * 100).roundToInt()}%", fontFamily = SFProDisplay, color = palette.accent, fontWeight = FontWeight.W700)
             }
-            Slider(
-                value = nightDimmer,
-                onValueChange = onChangeNightDimmer,
-                valueRange = 0f..0.45f,
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent),
-            )
+            Slider(value = nightDimmer, onValueChange = onChangeNightDimmer, valueRange = 0f..0.45f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent))
         }
 
-        Column(modifier = glassModifier(palette, radius = 22).fillMaxWidth().padding(14.dp)) {
-            Text("Audio & Language Locks", fontFamily = SFProDisplay, color = palette.gold, fontSize = 14.sp, fontWeight = FontWeight.W700)
-            Spacer(Modifier.height(4.dp))
-            Text("• Tamil Strict Lock: ON (Zero Hindi / English / Malayalam / Kannada)", fontFamily = SFProDisplay, color = palette.text, fontSize = 12.sp)
-            Text("• Quality: LOSSLESS / Highest Studio Audio + Live EQ", fontFamily = SFProDisplay, color = palette.text, fontSize = 12.sp)
-            Text("• Anti-Stutter Voice Guard & Google Maps 18% Ducking: ACTIVE", fontFamily = SFProDisplay, color = palette.text, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(14.dp))
+        CarSettingToggle(palette, "Wake with bare \"Hello\"", "Triggers on \"Hello\" OR \"$wakePhrase\".", allowBareHello, onToggleAllowBareHello)
+        CarSettingToggle(palette, "Always-On Background Voice", "Hands-free loop over Google Maps (Anti-Stutter Guard).", alwaysListen, onToggleAlwaysListen)
+        CarSettingToggle(palette, "Allow Telugu Only on Request", "Default strictly Tamil. Zero Hindi / English ever.", allowTelugu, onToggleAllowTelugu)
+        CarSettingToggle(palette, "Auto-Open Saved When Offline", "Opens Saved songs immediately without internet.", autoOffline, onToggleAutoOffline)
+        CarSettingToggle(palette, "Duck Music While Listening", "Lowers music gently during voice commands.", duckForVoice, onToggleDuckForVoice)
+        CarSettingToggle(palette, "Voice Reply Confirmation", "Brief spoken reply after commands.", ttsReply, onToggleTtsReply)
+        Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
-private fun CarSettingToggle(
-    palette: CarPalette,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = glassModifier(palette, radius = 18)
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+private fun CarSettingToggle(palette: CarPalette, title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(modifier = glassModifier(palette, radius = 16).fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(horizontal = 13.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontFamily = SFProDisplay, color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.W700)
-            Text(subtitle, fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.5.sp)
+            Text(title, fontFamily = SFProDisplay, color = palette.text, fontSize = 13.5.sp, fontWeight = FontWeight.W700)
+            Text(subtitle, fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.sp)
         }
-        Spacer(Modifier.width(10.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-        )
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent))
     }
 }
 
 @Composable
-private fun OfflineCalloutCard(
-    palette: CarPalette,
-    onJumpDownloads: () -> Unit,
-) {
-    Box(
-        modifier = glassModifier(palette, radius = 26).fillMaxSize().padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
+private fun OfflineCalloutCard(palette: CarPalette, onJumpDownloads: () -> Unit) {
+    Box(modifier = glassModifier(palette, radius = 24).fillMaxSize().padding(22.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Rounded.WifiOff, null, tint = palette.amber, modifier = Modifier.size(54.dp))
-            Spacer(Modifier.height(12.dp))
-            Text("No Internet Connection", fontFamily = SFProDisplay, color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.W800)
+            Icon(Icons.Rounded.WifiOff, null, tint = palette.amber, modifier = Modifier.size(50.dp))
+            Spacer(Modifier.height(10.dp))
+            Text("No Internet Connection", fontFamily = SFProDisplay, color = palette.text, fontSize = 20.sp, fontWeight = FontWeight.W800)
             Spacer(Modifier.height(6.dp))
-            Text(
-                "All your saved Tamil songs play cleanly offline without interruption.",
-                fontFamily = SFProDisplay,
-                color = palette.muted,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = onJumpDownloads,
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-            ) {
-                Text("Open Saved Songs", fontFamily = SFProDisplay, fontSize = 15.sp, fontWeight = FontWeight.W700)
+            Text("All saved Tamil songs are ready to play offline.", fontFamily = SFProDisplay, color = palette.muted, fontSize = 13.5.sp)
+            Spacer(Modifier.height(14.dp))
+            Button(onClick = onJumpDownloads, colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White), shape = CircleShape) {
+                Text("Open Saved Songs", fontFamily = SFProDisplay, fontWeight = FontWeight.W700)
             }
         }
     }

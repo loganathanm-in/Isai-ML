@@ -38,7 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Animated cold-launch splash screen: "LM Royal Home" with glowing crimson-rose
+ * Animated cold-launch splash screen: "ML Royal Home" with glowing crimson-rose
  * Liquid-Glass radial bloom and white+pink Isai ML note mark (zero login gate!).
  */
 @Composable
@@ -103,7 +103,7 @@ fun CarSplashOverlay(
             ) {
                 Image(
                     painter = painterResource(R.drawable.isaiml_note_mark),
-                    contentDescription = "LM Royal Home",
+                    contentDescription = "ML Royal Home",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .size(104.dp)
@@ -112,7 +112,7 @@ fun CarSplashOverlay(
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "LM Royal Home",
+                    text = "ML Royal Home",
                     fontFamily = SFProDisplay,
                     color = Color.White,
                     fontSize = 36.sp,

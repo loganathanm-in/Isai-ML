@@ -71,6 +71,41 @@ object CarTamilCatalog {
         ),
     )
 
+    val VIDEO_SHELVES: List<CarShelfSpec> = listOf(
+        CarShelfSpec("vid_80s", "80s Ilaiyaraaja Video Hits", "Classic Visual Nostalgia", "ilaiyaraaja 80s tamil video songs hd"),
+        CarShelfSpec("vid_90s", "90s Evergreen Videos", "Mani Ratnam · Rahman · Deva", "90s tamil hit video songs hd"),
+        CarShelfSpec("vid_2000s", "2000s Melody Videos", "Harris · Yuvan · Vidyasagar", "2000s tamil melody video songs hd"),
+        CarShelfSpec("vid_dev", "Tamil Devotional Videos", "Murugan · Amman · Perumal", "murugan amman tamil devotional video songs"),
+    )
+
+    /** Endless rotating strictly-Tamil shelves so Home can scroll 100+ times seamlessly! */
+    val ENDLESS_HOME_POOL: List<CarShelfSpec> = listOf(
+        CarShelfSpec("end_raaja_duets", "Ilaiyaraaja Night Duets", "Warm 80s Melodies", "ilaiyaraaja tamil night duet melody songs"),
+        CarShelfSpec("end_spb_solo", "SPB Golden Solos", "Evergreen Voice", "spb solo hit tamil songs 80s 90s"),
+        CarShelfSpec("end_janaki", "S. Janaki Classics", "Pure Emotion", "s janaki tamil evergreen melody songs"),
+        CarShelfSpec("end_chithra", "K.S. Chithra Hits", "Nightingale of South", "ks chithra tamil melody hit songs"),
+        CarShelfSpec("end_maniratnam", "Mani Ratnam Cinema", "Roja · Thalapathi · Mouna Ragam", "mani ratnam tamil classic hit songs"),
+        CarShelfSpec("end_deva", "Deva 90s Super Hits", "Timeless Folk & Melody", "deva 90s tamil hit songs"),
+        CarShelfSpec("end_vidyasagar", "Vidyasagar Magic", "Feel-Good Classics", "vidyasagar tamil melody hit songs"),
+        CarShelfSpec("end_harris", "Harris Jayaraj Breeze", "2000s Highway Gold", "harris jayaraj tamil melody hit songs"),
+        CarShelfSpec("end_yuvan", "Yuvan Soul Hits", "Late Night Favorites", "yuvan shankar raja tamil melody songs"),
+        CarShelfSpec("end_rajini", "Rajinikanth Evergreen", "Mass & Style Classics", "rajinikanth 80s 90s tamil hit songs"),
+        CarShelfSpec("end_kamal", "Kamal Haasan Gold", "Art & Melody", "kamal haasan 80s 90s tamil hit songs"),
+        CarShelfSpec("end_mohan", "Mic Mohan 80s Hits", "Silver Jubilee Hits", "mohan 80s tamil super hit songs"),
+        CarShelfSpec("end_arr_2000", "A.R. Rahman 2000s", "Timeless Soundtracks", "ar rahman 2000s tamil hit songs"),
+        CarShelfSpec("end_rainy", "Rainy Evening Tamil", "Cozy Drive Classics", "tamil rain melody songs 90s 2000s"),
+        CarShelfSpec("end_msv", "M.S. Viswanathan Legends", "Golden Era Foundations", "ms viswanathan tamil evergreen songs"),
+        CarShelfSpec("end_vijay_2000", "Vijay 90s & 2000s Melodies", "Classic Hits", "vijay 90s 2000s tamil melody hit songs"),
+        CarShelfSpec("end_ajith_2000", "Ajith Evergreen Hits", "Smooth Classics", "ajith 90s 2000s tamil melody songs"),
+        CarShelfSpec("end_suriya", "Suriya & Vikram Classics", "2000s Favorites", "suriya vikram tamil melody hit songs"),
+        CarShelfSpec("end_sad_gold", "Soulful Sad Melodies", "Deep 80s & 90s", "ilaiyaraaja tamil sad melody classic songs"),
+        CarShelfSpec("end_folk", "Tamil Village Folk Gold", "Rooted & Joyful", "tamil village folk classic hit songs ilaiyaraaja"),
+        CarShelfSpec("end_jesudas", "K.J. Yesudas Classics", "Serene Voices", "kj yesudas tamil evergreen melody songs"),
+        CarShelfSpec("end_arr_love", "Rahman Romantic Gold", "Long Drive Duets", "ar rahman romantic tamil duet songs"),
+        CarShelfSpec("end_sa_rajkumar", "S.A. Rajkumar Hits", "Sweet 90s Melodies", "sa rajkumar tamil hit melody songs"),
+        CarShelfSpec("end_bharadwaj", "Bharadwaj Classics", "Unforgettable 2000s", "bharadwaj tamil melody hit songs"),
+    )
+
     val DEVOTIONAL_SHELVES: List<CarShelfSpec> = listOf(
         CarShelfSpec(
             id = "dev_murugan",

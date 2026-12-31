@@ -1,12 +1,14 @@
 package com.music.bitchord.car
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Persistent preferences for LM Royal Home · Isai ML Car Edition (myTVS AP-92).
+ * Persistent preferences for ML Royal Home · Isai ML Car Edition (myTVS AP-92).
  */
 object CarPreferences {
     private const val PREFS = "isaiml_car_prefs"
@@ -18,11 +20,22 @@ object CarPreferences {
     private const val KEY_DUCK_FOR_VOICE = "duck_for_voice"
     private const val KEY_ALLOW_TELUGU = "allow_telugu_on_request"
     private const val KEY_LEFT_STRIP_PAD = "left_strip_pad_dp"
+    private const val KEY_BOTTOM_BAR_CLEARANCE = "bottom_bar_clearance_dp"
     private const val KEY_NIGHT_DIMMER = "night_dimmer_alpha"
     private const val KEY_EQ_PRESET = "car_eq_preset"
     private const val KEY_THEME_STYLE = "car_theme_style"
+    private const val KEY_APP_ICON = "car_app_icon_color"
 
     const val DEFAULT_WAKE_PHRASE = "hello ml"
+
+    val ICON_ALIASES = mapOf(
+        "red" to "com.music.bitchord.CarIconRed",
+        "black" to "com.music.bitchord.CarIconBlack",
+        "white" to "com.music.bitchord.CarIconWhite",
+        "purple" to "com.music.bitchord.CarIconPurple",
+        "blue" to "com.music.bitchord.CarIconBlue",
+        "gold" to "com.music.bitchord.CarIconGold",
+    )
 
     private var initialized = false
 
@@ -47,8 +60,12 @@ object CarPreferences {
     private val _allowTeluguOnRequest = MutableStateFlow(true)
     val allowTeluguOnRequest: StateFlow<Boolean> = _allowTeluguOnRequest.asStateFlow()
 
-    private val _leftStripPadDp = MutableStateFlow(20)
+    // myTVS AP-92 has its capacitive strip on the BOTTOM (~60dp), not left!
+    private val _leftStripPadDp = MutableStateFlow(6)
     val leftStripPadDp: StateFlow<Int> = _leftStripPadDp.asStateFlow()
+
+    private val _bottomBarClearanceDp = MutableStateFlow(62)
+    val bottomBarClearanceDp: StateFlow<Int> = _bottomBarClearanceDp.asStateFlow()
 
     private val _nightDimmer = MutableStateFlow(0f)
     val nightDimmer: StateFlow<Float> = _nightDimmer.asStateFlow()
@@ -56,9 +73,11 @@ object CarPreferences {
     private val _eqPreset = MutableStateFlow("BASS_BOOST")
     val eqPreset: StateFlow<String> = _eqPreset.asStateFlow()
 
-    /** "obsidian_glass" | "crimson_royal" | "midnight_gold" */
     private val _themeStyle = MutableStateFlow("obsidian_glass")
     val themeStyle: StateFlow<String> = _themeStyle.asStateFlow()
+
+    private val _appIconColor = MutableStateFlow("red")
+    val appIconColor: StateFlow<String> = _appIconColor.asStateFlow()
 
     fun init(context: Context) {
         if (initialized) return
@@ -71,10 +90,12 @@ object CarPreferences {
         _autoOfflineDownloads.value = prefs.getBoolean(KEY_AUTO_OFFLINE, true)
         _duckForVoice.value = prefs.getBoolean(KEY_DUCK_FOR_VOICE, true)
         _allowTeluguOnRequest.value = prefs.getBoolean(KEY_ALLOW_TELUGU, true)
-        _leftStripPadDp.value = prefs.getInt(KEY_LEFT_STRIP_PAD, 20).coerceIn(0, 48)
-        _nightDimmer.value = prefs.getFloat(KEY_NIGHT_DIMMER, 0f).coerceIn(0f, 0.50f)
+        _leftStripPadDp.value = prefs.getInt(KEY_LEFT_STRIP_PAD, 6).coerceIn(0, 48)
+        _bottomBarClearanceDp.value = prefs.getInt(KEY_BOTTOM_BAR_CLEARANCE, 62).coerceIn(0, 96)
+        _nightDimmer.value = prefs.getFloat(KEY_NIGHT_DIMMER, 0f).coerceIn(0f, 0.45f)
         _eqPreset.value = prefs.getString(KEY_EQ_PRESET, "BASS_BOOST") ?: "BASS_BOOST"
         _themeStyle.value = prefs.getString(KEY_THEME_STYLE, "obsidian_glass") ?: "obsidian_glass"
+        _appIconColor.value = prefs.getString(KEY_APP_ICON, "red") ?: "red"
         initialized = true
     }
 
@@ -124,8 +145,14 @@ object CarPreferences {
         edit(context) { putInt(KEY_LEFT_STRIP_PAD, clamped) }
     }
 
+    fun setBottomBarClearanceDp(context: Context, dp: Int) {
+        val clamped = dp.coerceIn(0, 96)
+        _bottomBarClearanceDp.value = clamped
+        edit(context) { putInt(KEY_BOTTOM_BAR_CLEARANCE, clamped) }
+    }
+
     fun setNightDimmer(context: Context, alpha: Float) {
-        val clamped = alpha.coerceIn(0f, 0.50f)
+        val clamped = alpha.coerceIn(0f, 0.45f)
         _nightDimmer.value = clamped
         edit(context) { putFloat(KEY_NIGHT_DIMMER, clamped) }
     }
@@ -138,5 +165,28 @@ object CarPreferences {
     fun setThemeStyle(context: Context, style: String) {
         _themeStyle.value = style
         edit(context) { putString(KEY_THEME_STYLE, style) }
+    }
+
+    /** Switches the real Android home-screen launcher icon immediately! */
+    fun setAppIconColor(context: Context, colorKey: String) {
+        val key = if (colorKey in ICON_ALIASES) colorKey else "red"
+        _appIconColor.value = key
+        edit(context) { putString(KEY_APP_ICON, key) }
+        val pm = context.applicationContext.packageManager
+        val pkg = context.applicationContext.packageName
+        ICON_ALIASES.forEach { (k, cls) ->
+            val state = if (k == key) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            runCatching {
+                pm.setComponentEnabledSetting(
+                    ComponentName(pkg, cls),
+                    state,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
+        }
     }
 }
