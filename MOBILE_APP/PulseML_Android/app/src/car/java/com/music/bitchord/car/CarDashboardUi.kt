@@ -662,16 +662,16 @@ private fun CarShelvesPane(
     onChipTap: (String) -> Unit,
 ) {
     val listState = rememberLazyListState()
-    // Endless Scroll trigger: load next batch of Tamil shelves when within 2 rows of bottom!
+    // Endless Scroll trigger with safety guard: NEVER storm requests when shelves are empty or loading!
     val nearEnd by remember {
         derivedStateOf {
             val total = listState.layoutInfo.totalItemsCount
             val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 0 && last >= total - 2
+            total >= 3 && last >= total - 2
         }
     }
-    LaunchedEffect(nearEnd, isOnline, loadingMore, onLoadMore) {
-        if (nearEnd && isOnline && !loadingMore && onLoadMore != null) {
+    LaunchedEffect(nearEnd, isOnline, loading, loadingMore, shelves.size, onLoadMore) {
+        if (nearEnd && isOnline && !loading && !loadingMore && shelves.isNotEmpty() && onLoadMore != null) {
             onLoadMore()
         }
     }
@@ -828,6 +828,35 @@ private fun CarShelvesPane(
                         color = palette.muted,
                         fontSize = 13.5.sp,
                     )
+                }
+            }
+            return@Column
+        }
+
+        // Clean recovery screen if online request timed out / hotspot hiccuped (never stuck blank!)
+        if (!loading && shelves.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.WifiOff, null, tint = palette.amber, modifier = Modifier.size(44.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("Slow or interrupted network", fontFamily = SFProDisplay, color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.W800)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Tap Retry to reload fresh Tamil songs instantly.", fontFamily = SFProDisplay, color = palette.muted, fontSize = 12.5.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = onRefresh,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry", fontFamily = SFProDisplay, fontWeight = FontWeight.W800)
+                        }
+                        OutlinedButton(onClick = onJumpDownloads, shape = CircleShape) {
+                            Text("Open Saved", fontFamily = SFProDisplay, color = Color.White, fontWeight = FontWeight.W700)
+                        }
+                    }
                 }
             }
             return@Column
@@ -1278,7 +1307,7 @@ private fun CarVolumeCapsule(palette: CarPalette) {
     LaunchedEffect(Unit) {
         while (true) {
             volPercent = (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / maxVol).toInt()
-            delay(700L)
+            delay(1_000L)
         }
     }
     LaunchedEffect(expanded, lastTouchMs) {
@@ -1520,7 +1549,15 @@ private fun CarSongRow(
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(model = song.thumbnailUrl, contentDescription = song.title, contentScale = ContentScale.Crop, modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp)).background(palette.glassHigh))
+        val rowCtx = LocalContext.current
+        val rowReq = remember(song.thumbnailUrl) {
+            ImageRequest.Builder(rowCtx)
+                .data(song.thumbnailUrl)
+                .size(128, 128)
+                .crossfade(80)
+                .build()
+        }
+        AsyncImage(model = rowReq, contentDescription = song.title, contentScale = ContentScale.Crop, modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp)).background(palette.glassHigh))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, fontFamily = SFProDisplay, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.W700, maxLines = 1, overflow = TextOverflow.Ellipsis)

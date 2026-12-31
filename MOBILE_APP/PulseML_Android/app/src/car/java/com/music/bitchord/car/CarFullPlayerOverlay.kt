@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +80,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.music.bitchord.R
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.lyrics.LyricsRepository
@@ -91,6 +94,38 @@ import com.music.bitchord.ui.theme.SFProDisplay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+private data class CachedCarLyrics(
+    val lines: List<LyricLine>,
+    val source: String?,
+    val fetchedAtMs: Long,
+)
+
+private object CarLyricsMemoryCache {
+    private const val MAX = 25
+    private const val FAIL_TTL_MS = 45_000L
+    private val map = LinkedHashMap<String, CachedCarLyrics>(MAX, 0.75f, true)
+
+    @Synchronized
+    fun get(videoId: String): CachedCarLyrics? {
+        val hit = map[videoId] ?: return null
+        if (hit.lines.isEmpty() && System.currentTimeMillis() - hit.fetchedAtMs > FAIL_TTL_MS) {
+            map.remove(videoId)
+            return null
+        }
+        return hit
+    }
+
+    @Synchronized
+    fun put(videoId: String, value: CachedCarLyrics) {
+        map[videoId] = value
+        if (map.size > MAX) {
+            val oldest = map.entries.firstOrNull()?.key
+            if (oldest != null) map.remove(oldest)
+        }
+    }
+}
 
 enum class FullPlayerRightMode {
     CONTROLS,
@@ -181,33 +216,51 @@ fun CarFullPlayerOverlay(
             CarTamilCatalog.isExplicitlyTelugu("${song.title} ${song.artist}")
         }
 
-        // Fetch & STRICTLY filter lyrics so Hindi/Kannada/Telugu never leak onto Tamil songs!
+        // Fetch & STRICTLY filter lyrics with 8s timeout + LRU cache so IO threads never hang!
         LaunchedEffect(song.videoId, isOnline) {
             if (lyricsLines.isNotEmpty() || !isOnline) return@LaunchedEffect
-            lyricsLoading = true
-            lyricsBlockedMsg = null
-            val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    LyricsRepository.lyrics(
-                        videoId = song.videoId,
-                        title = song.title,
-                        artist = song.artist,
-                        durationMs = playerState.durationMs,
-                        album = song.albumName,
-                    )
-                }.getOrNull()
-            }
-            if (res != null && res.lines.isNotEmpty()) {
-                val clean = filterLyricsByLanguage(res.lines, songIsTelugu)
-                if (clean.isEmpty()) {
-                    lyricsLines = emptyList()
-                    lyricsBlockedMsg = "Non-Tamil lyrics hidden · Enjoy the song!"
+            CarLyricsMemoryCache.get(song.videoId)?.let { cached ->
+                if (cached.lines.isNotEmpty()) {
+                    lyricsLines = cached.lines
+                    lyricsSource = cached.source
+                    return@LaunchedEffect
                 } else {
-                    lyricsLines = clean
-                    lyricsSource = res.source.name
+                    return@LaunchedEffect
                 }
             }
-            lyricsLoading = false
+            lyricsLoading = true
+            lyricsBlockedMsg = null
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            LyricsRepository.lyrics(
+                                videoId = song.videoId,
+                                title = song.title,
+                                artist = song.artist,
+                                durationMs = playerState.durationMs,
+                                album = song.albumName,
+                            )
+                        }.getOrNull()
+                    }
+                }
+                if (res != null && res.lines.isNotEmpty()) {
+                    val clean = filterLyricsByLanguage(res.lines, songIsTelugu)
+                    if (clean.isEmpty()) {
+                        lyricsLines = emptyList()
+                        lyricsBlockedMsg = "Non-Tamil lyrics hidden · Enjoy the song!"
+                        CarLyricsMemoryCache.put(song.videoId, CachedCarLyrics(emptyList(), null, System.currentTimeMillis()))
+                    } else {
+                        lyricsLines = clean
+                        lyricsSource = res.source.name
+                        CarLyricsMemoryCache.put(song.videoId, CachedCarLyrics(clean, res.source.name, System.currentTimeMillis()))
+                    }
+                } else {
+                    CarLyricsMemoryCache.put(song.videoId, CachedCarLyrics(emptyList(), null, System.currentTimeMillis()))
+                }
+            } finally {
+                lyricsLoading = false
+            }
         }
 
         var scrubbing by remember { mutableStateOf(false) }
@@ -660,8 +713,16 @@ fun CarFullPlayerOverlay(
                                                     .padding(horizontal = 10.dp, vertical = 9.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
+                                                val ctx = LocalContext.current
+                                                val req = remember(qSong.thumbnailUrl) {
+                                                    ImageRequest.Builder(ctx)
+                                                        .data(qSong.thumbnailUrl)
+                                                        .size(128, 128)
+                                                        .crossfade(80)
+                                                        .build()
+                                                }
                                                 AsyncImage(
-                                                    model = qSong.thumbnailUrl,
+                                                    model = req,
                                                     contentDescription = null,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),

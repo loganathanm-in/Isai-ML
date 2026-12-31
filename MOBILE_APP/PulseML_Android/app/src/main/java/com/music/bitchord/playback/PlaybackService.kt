@@ -820,7 +820,9 @@ class PlaybackService : MediaLibraryService() {
                     }
                 } else {
                     // Standby SpeechRecognizer ticks must NEVER stutter/pause music!
-                    player?.volume = if (CarAudioFocusBridge.voiceAwakeCommand) 0.32f else 1.0f
+                    val activeDuck = CarAudioFocusBridge.voiceAwakeCommand &&
+                        (System.currentTimeMillis() - CarAudioFocusBridge.lastVoiceStartMs) < 12_000L
+                    player?.volume = if (activeDuck) 0.22f else 1.0f
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS -> {

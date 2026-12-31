@@ -32,6 +32,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.music.bitchord.R
 import com.music.bitchord.data.CarAudioFocusBridge
+import com.music.bitchord.data.Http
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.SearchFilter
@@ -54,6 +55,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 data class CarVoiceStatus(
@@ -128,6 +130,8 @@ class HelloMLVoiceService : Service() {
     private var pausedByUser = false
     private var awakeMode = false
     private var oneShotOnly = false
+    private var preferEnInVoice = false
+    private var oneShotWatchdog: Runnable? = null
     private var awakeDeadlineMs = 0L
     private var executing = false
     private var speakingUntilMs = 0L
@@ -300,11 +304,13 @@ class HelloMLVoiceService : Service() {
     private fun enterAwakeMode(speakPrompt: Boolean) {
         awakeMode = true
         CarAudioFocusBridge.voiceAwakeCommand = true
+        CarAudioFocusBridge.lastVoiceStartMs = System.currentTimeMillis()
         awakeDeadlineMs = System.currentTimeMillis() + 9_500L
         wakeTriggeredFromPartial = false
         lastPartialText = ""
         playChime(ToneGenerator.TONE_PROP_BEEP)
         if (CarPreferences.duckForVoice.value) requestDuckFocus()
+        scheduleOneShotWatchdog()
         CarVoiceStateBus.update {
             it.copy(
                 running = true,
@@ -318,10 +324,48 @@ class HelloMLVoiceService : Service() {
             speakShort("Yes, sollunga")
         }
         stopRecognizer()
-        scheduleRestart(if (speakPrompt) 800L else 220L)
+        scheduleRestart(if (speakPrompt) 800L else 180L)
+    }
+
+    private fun scheduleOneShotWatchdog() {
+        oneShotWatchdog?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (destroyed || executing) return@Runnable
+            if (oneShotOnly && !CarPreferences.alwaysListen.value) {
+                finishOneShotSession("Tap mic over Maps to try again")
+            } else if (awakeMode) {
+                exitAwakeMode()
+                scheduleRestart(1_200L)
+            }
+        }
+        oneShotWatchdog = r
+        mainHandler.postDelayed(r, 11_000L)
+    }
+
+    private fun cancelOneShotWatchdog() {
+        oneShotWatchdog?.let { mainHandler.removeCallbacks(it) }
+        oneShotWatchdog = null
+    }
+
+    private fun finishOneShotSession(statusMsg: String = "Tap Mic to speak") {
+        cancelOneShotWatchdog()
+        oneShotOnly = false
+        awakeMode = false
+        pausedByUser = true
+        CarAudioFocusBridge.voiceAwakeCommand = false
+        CarAudioFocusBridge.voiceStandbyActive = false
+        stopRecognizer()
+        abandonDuckFocus()
+        CarVoiceStateBus.update {
+            it.copy(awakeListening = false, busy = false, rmsLevel = 0f, statusText = statusMsg)
+        }
+        if (!CarPreferences.alwaysListen.value) {
+            stopSelf()
+        }
     }
 
     private fun exitAwakeMode() {
+        cancelOneShotWatchdog()
         awakeMode = false
         CarAudioFocusBridge.voiceAwakeCommand = false
         wakeTriggeredFromPartial = false
@@ -428,6 +472,10 @@ class HelloMLVoiceService : Service() {
                             .orEmpty()
                         val best = candidates.firstOrNull()?.trim().orEmpty().ifBlank { lastPartialText }
                         if (best.isEmpty()) {
+                            if (oneShotOnly && !CarPreferences.alwaysListen.value) {
+                                finishOneShotSession("Didn't hear — tap mic again")
+                                return
+                            }
                             if (awakeMode && System.currentTimeMillis() > awakeDeadlineMs) exitAwakeMode()
                             scheduleRestart(1_500L)
                             return
@@ -444,6 +492,12 @@ class HelloMLVoiceService : Service() {
                             handleTranscript(listOf(savedPartial))
                             return
                         }
+                        // Fallback cleanly if Tamil pack isn't available on this head unit!
+                        if ((error == 12 || error == 13) && !preferEnInVoice) {
+                            preferEnInVoice = true
+                            scheduleRestart(350L)
+                            return
+                        }
                         val reason = when (error) {
                             SpeechRecognizer.ERROR_AUDIO -> "Audio mic busy"
                             SpeechRecognizer.ERROR_CLIENT -> "Speech client reset"
@@ -453,6 +507,10 @@ class HelloMLVoiceService : Service() {
                             SpeechRecognizer.ERROR_NO_MATCH -> ""
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> ""
                             else -> "Mic retry ($error)"
+                        }
+                        if (oneShotOnly && !CarPreferences.alwaysListen.value) {
+                            finishOneShotSession(if (reason.isNotEmpty()) reason else "Didn't catch — tap mic again")
+                            return
                         }
                         if (reason.isNotEmpty() && awakeMode) {
                             CarVoiceStateBus.update { it.copy(statusText = reason) }
@@ -497,7 +555,7 @@ class HelloMLVoiceService : Service() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                val lang = if (awakeMode && online) "ta-IN" else "en-IN"
+                val lang = if (awakeMode && online && !preferEnInVoice) "ta-IN" else "en-IN"
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
                 if (preferOffline) {
@@ -676,14 +734,11 @@ class HelloMLVoiceService : Service() {
                         CarVoiceStateBus.update { it.copy(statusText = wakeHint()) }
                     }
                 }, 3_400L)
-                // If triggered one-shot from floating Maps bubble (and alwaysListen is OFF), stop mic cleanly!
+                // If triggered one-shot from floating Maps bubble (and alwaysListen is OFF), stop service cleanly!
                 if (oneShotOnly && !CarPreferences.alwaysListen.value) {
-                    oneShotOnly = false
-                    pausedByUser = true
-                    CarAudioFocusBridge.voiceStandbyActive = false
-                    stopRecognizer()
-                    abandonDuckFocus()
+                    finishOneShotSession(reply.ifBlank { "Tap Mic to speak" })
                 } else {
+                    cancelOneShotWatchdog()
                     scheduleRestart(2_000L)
                 }
             }
@@ -717,28 +772,30 @@ class HelloMLVoiceService : Service() {
             return "Offline — \"$query\" not in Downloads"
         }
 
-        // 2. Online strictly-Tamil (or explicit Telugu) YouTube Music search -> GUARANTEED AUTO-PLAY!
+        // 2. Online strictly-Tamil (or explicit Telugu) YouTube Music search with timeout + socket-evict retry!
         val localizedQuery = CarTamilCatalog.localizeQuery(query, allowTelugu)
         val filtered = withContext(Dispatchers.IO) {
-            val p1 = YtMusicRepository.searchPage(localizedQuery, SearchFilter.SONGS, anonymous = true).getOrNull()
-            val r1 = p1?.rows.orEmpty().mapNotNull { row ->
-                when (row) {
-                    is SearchResult.TopTrack -> row.song
-                    is SearchResult.Track -> row.song
-                    is SearchResult.Browse -> null
+            suspend fun trySearch(filter: SearchFilter): List<com.music.bitchord.data.model.Song> {
+                val res = withTimeoutOrNull(9_000L) {
+                    val p = YtMusicRepository.searchPage(localizedQuery, filter, anonymous = true).getOrNull()
+                    val r = p?.rows.orEmpty().mapNotNull { row ->
+                        when (row) {
+                            is SearchResult.TopTrack -> row.song
+                            is SearchResult.Track -> row.song
+                            is SearchResult.Browse -> null
+                        }
+                    }
+                    CarTamilCatalog.filterAllowed(r, allowTelugu)
                 }
+                return res.orEmpty()
             }
-            val f1 = CarTamilCatalog.filterAllowed(r1, allowTelugu)
-            if (f1.isNotEmpty()) return@withContext f1
-            val p2 = YtMusicRepository.searchPage(localizedQuery, SearchFilter.ALL, anonymous = true).getOrNull()
-            val r2 = p2?.rows.orEmpty().mapNotNull { row ->
-                when (row) {
-                    is SearchResult.TopTrack -> row.song
-                    is SearchResult.Track -> row.song
-                    is SearchResult.Browse -> null
-                }
+            var hits = trySearch(SearchFilter.SONGS)
+            if (hits.isEmpty()) {
+                Http.evictConnections()
+                hits = trySearch(SearchFilter.SONGS)
             }
-            CarTamilCatalog.filterAllowed(r2, allowTelugu)
+            if (hits.isNotEmpty()) return@withContext hits
+            trySearch(SearchFilter.ALL)
         }
         if (filtered.isEmpty()) {
             return if (allowTelugu) "No Tamil/Telugu match for \"$query\"" else "No Tamil song found for \"$query\""
@@ -917,10 +974,26 @@ class HelloMLVoiceService : Service() {
         fun isOnlineNow(context: Context): Boolean {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return false
-            val net = cm.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(net) ?: return false
-            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            // Do NOT demand NET_CAPABILITY_VALIDATED — car head units & mobile hotspots
+            // frequently drop VALIDATED even while YouTube Music works at full speed!
+            val active = cm.activeNetwork
+            if (active != null) {
+                val caps = cm.getNetworkCapabilities(active)
+                if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    return true
+                }
+            }
+            return runCatching {
+                @Suppress("DEPRECATION")
+                cm.allNetworks.any { n ->
+                    val caps = cm.getNetworkCapabilities(n)
+                    caps != null &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                }
+            }.getOrDefault(false)
         }
 
         fun openGoogleMaps(context: Context): Boolean {

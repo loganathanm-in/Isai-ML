@@ -7,6 +7,8 @@ import com.music.bitchord.data.model.Song
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class LastPlayedRecord(
     val song: Song,
@@ -247,6 +249,94 @@ object CarPreferences {
     fun setThemeStyle(context: Context, style: String) {
         _themeStyle.value = style
         edit(context) { putString(KEY_THEME_STYLE, style) }
+    }
+
+    /** Persists a compact offline snapshot of car shelves so the dashboard paints instantly on launch. */
+    fun saveShelfCache(
+        context: Context,
+        key: String,
+        specs: List<CarShelfSpec>,
+        shelves: Map<String, List<Song>>,
+    ) {
+        runCatching {
+            val root = JSONArray()
+            specs.take(10).forEach { spec ->
+                val tracks = shelves[spec.id].orEmpty().take(12)
+                if (tracks.isEmpty()) return@forEach
+                val obj = JSONObject()
+                obj.put("id", spec.id)
+                obj.put("title", spec.title)
+                obj.put("subtitle", spec.subtitle)
+                obj.put("query", spec.query)
+                val arr = JSONArray()
+                tracks.forEach { s ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("v", s.videoId)
+                            put("t", s.title)
+                            put("a", s.artist)
+                            s.thumbnailUrl?.let { put("u", it) }
+                            s.durationText?.let { put("d", it) }
+                            s.albumName?.let { put("al", it) }
+                            if (s.isVideo) put("iv", true)
+                        },
+                    )
+                }
+                obj.put("tracks", arr)
+                root.put(obj)
+            }
+            if (root.length() > 0) {
+                context.applicationContext
+                    .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("shelf_cache_$key", root.toString())
+                    .apply()
+            }
+        }
+    }
+
+    /** Restores cached shelves immediately on cold start (zero blank/stuck screen!). */
+    fun loadShelfCache(
+        context: Context,
+        key: String,
+    ): Pair<List<CarShelfSpec>, Map<String, List<Song>>>? {
+        return runCatching {
+            val raw = context.applicationContext
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("shelf_cache_$key", null)
+                ?.takeIf { it.isNotBlank() } ?: return null
+            val root = JSONArray(raw)
+            val specs = mutableListOf<CarShelfSpec>()
+            val map = mutableMapOf<String, List<Song>>()
+            for (i in 0 until root.length()) {
+                val obj = root.getJSONObject(i)
+                val spec = CarShelfSpec(
+                    id = obj.getString("id"),
+                    title = obj.getString("title"),
+                    subtitle = obj.optString("subtitle", ""),
+                    query = obj.optString("query", ""),
+                )
+                val arr = obj.getJSONArray("tracks")
+                val tracks = mutableListOf<Song>()
+                for (j in 0 until arr.length()) {
+                    val item = arr.getJSONObject(j)
+                    tracks += Song(
+                        videoId = item.getString("v"),
+                        title = item.getString("t"),
+                        artist = item.optString("a", ""),
+                        thumbnailUrl = item.optString("u").takeIf { it.isNotBlank() },
+                        durationText = item.optString("d").takeIf { it.isNotBlank() },
+                        albumName = item.optString("al").takeIf { it.isNotBlank() },
+                        isVideo = item.optBoolean("iv", false),
+                    )
+                }
+                if (tracks.isNotEmpty()) {
+                    specs += spec
+                    map[spec.id] = tracks
+                }
+            }
+            if (specs.isEmpty()) null else specs to map
+        }.getOrNull()
     }
 
     /** Switches the real Android home-screen launcher icon immediately (adaptive + legacy!). */

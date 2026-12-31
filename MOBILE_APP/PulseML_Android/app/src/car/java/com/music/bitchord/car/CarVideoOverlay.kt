@@ -92,33 +92,71 @@ import java.util.concurrent.ConcurrentHashMap
 data class CachedCarVideoStream(
     val url: String,
     val headers: Map<String, String>,
+    val cachedAtMs: Long = System.currentTimeMillis(),
 )
 
 /**
- * Fetches & caches 480p H.264 video stream (optimal for 9"/10" car screen + 4GB RAM AP-92!).
- * Cuts bandwidth & decode load ~3× vs 720p so video plays butter-smooth with ZERO stutter!
+ * Fetches & caches 480p H.264 video stream with smart TTLs:
+ *  - Valid stream URLs expire after 40 minutes (prevents expired 403 googlevideo links on long drives!).
+ *  - Failed lookups expire after 60 seconds (never permanently blacklists videos after a Wi-Fi blip!).
+ *  - clearAll() wipes IP-bound URLs automatically when the car switches/reconnects hotspot!
  */
 object CarVideoAvailabilityCache {
-    private val resolved = ConcurrentHashMap<String, CachedCarVideoStream>()
-    private val unavailable = ConcurrentHashMap.newKeySet<String>()
+    private const val STREAM_TTL_MS = 40L * 60L * 1000L
+    private const val FAIL_TTL_MS = 60L * 1000L
+    private const val MAX_ENTRIES = 60
 
-    fun cached(videoId: String): CachedCarVideoStream? = resolved[videoId]
-    fun markUnavailable(videoId: String) {
-        resolved.remove(videoId)
-        unavailable.add(videoId)
+    private val resolved = ConcurrentHashMap<String, CachedCarVideoStream>()
+    private val unavailableAt = ConcurrentHashMap<String, Long>()
+
+    fun cached(videoId: String): CachedCarVideoStream? {
+        val hit = resolved[videoId] ?: return null
+        if (System.currentTimeMillis() - hit.cachedAtMs > STREAM_TTL_MS) {
+            resolved.remove(videoId)
+            return null
+        }
+        return hit
     }
 
-    suspend fun checkAndCache(videoId: String): CachedCarVideoStream? {
+    fun markUnavailable(videoId: String) {
+        resolved.remove(videoId)
+        unavailableAt[videoId] = System.currentTimeMillis()
+    }
+
+    fun evict(videoId: String) {
+        resolved.remove(videoId)
+        unavailableAt.remove(videoId)
+    }
+
+    fun clearAll() {
+        resolved.clear()
+        unavailableAt.clear()
+    }
+
+    suspend fun checkAndCache(videoId: String, forceFresh: Boolean = false): CachedCarVideoStream? {
         if (videoId.isBlank() ||
             videoId.startsWith("local:") ||
             videoId.startsWith("content://") ||
             videoId.startsWith("file://")
         ) return null
-        resolved[videoId]?.let { return it }
-        if (videoId in unavailable) return null
+        if (forceFresh) {
+            evict(videoId)
+        } else {
+            cached(videoId)?.let { return it }
+            val failTime = unavailableAt[videoId]
+            if (failTime != null) {
+                if (System.currentTimeMillis() - failTime < FAIL_TTL_MS) return null
+                unavailableAt.remove(videoId)
+            }
+        }
+        if (resolved.size > MAX_ENTRIES) {
+            val cutoff = System.currentTimeMillis() - STREAM_TTL_MS
+            resolved.entries.removeAll { it.value.cachedAtMs < cutoff }
+            if (resolved.size > MAX_ENTRIES) resolved.clear()
+        }
 
         val hit = withContext(Dispatchers.IO) {
-            withTimeoutOrNull(6_000L) {
+            withTimeoutOrNull(8_000L) {
                 runCatching {
                     val s = StreamResolver.newPipeVideo(videoId, maxHeight = 480)
                     if (s != null && s.url.isNotBlank()) {
@@ -127,7 +165,12 @@ object CarVideoAvailabilityCache {
                 }.getOrNull()
             }
         }
-        if (hit != null) resolved[videoId] = hit else unavailable.add(videoId)
+        if (hit != null) {
+            unavailableAt.remove(videoId)
+            resolved[videoId] = hit
+        } else {
+            unavailableAt[videoId] = System.currentTimeMillis()
+        }
         return hit
     }
 }
@@ -179,6 +222,8 @@ fun CarVideoPlayerOverlay(
         var loadingVideo by remember(current.videoId) { mutableStateOf(!isLocalOnly && streamInfo == null) }
         var fallbackMessage by remember(current.videoId) { mutableStateOf<String?>(null) }
         var firstFrameRendered by remember(current.videoId) { mutableStateOf(false) }
+        var retriedOnce by remember(current.videoId) { mutableStateOf(false) }
+        var retrySignal by remember(current.videoId) { mutableIntStateOf(0) }
         var fillScreen by remember { mutableStateOf(true) }
         var videoPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
         var boundSurface by remember { mutableStateOf<Surface?>(null) }
@@ -235,14 +280,25 @@ fun CarVideoPlayerOverlay(
                             fallbackMessage = null
                         }
                         override fun onPlayerError(error: PlaybackException) {
-                            CarVideoAvailabilityCache.markUnavailable(current.videoId)
                             firstFrameRendered = false
-                            fallbackMessage = "Video unavailable — enjoying smooth studio audio"
+                            if (!retriedOnce) {
+                                retriedOnce = true
+                                Http.evictConnections()
+                                CarVideoAvailabilityCache.evict(current.videoId)
+                                fallbackMessage = null
+                                loadingVideo = true
+                                streamInfo = null
+                                retrySignal++
+                            } else {
+                                CarVideoAvailabilityCache.markUnavailable(current.videoId)
+                                fallbackMessage = "Video paused — tap Retry or enjoy audio"
+                            }
                         }
                     })
                 }
             videoPlayer = player
             onDispose {
+                runCatching { player.stop(); player.clearVideoSurface() }
                 runCatching { boundSurface?.release() }
                 boundSurface = null
                 runCatching { player.release() }
@@ -250,24 +306,26 @@ fun CarVideoPlayerOverlay(
             }
         }
 
-        LaunchedEffect(current.videoId, isLocalOnly) {
+        LaunchedEffect(current.videoId, isLocalOnly, retrySignal) {
             firstFrameRendered = false
             if (isLocalOnly) {
                 loadingVideo = false
                 fallbackMessage = "Offline audio track — showing artwork"
                 return@LaunchedEffect
             }
-            CarVideoAvailabilityCache.cached(current.videoId)?.let {
-                streamInfo = it
-                loadingVideo = false
-                fallbackMessage = null
-                return@LaunchedEffect
+            if (retrySignal == 0) {
+                CarVideoAvailabilityCache.cached(current.videoId)?.let {
+                    streamInfo = it
+                    loadingVideo = false
+                    fallbackMessage = null
+                    return@LaunchedEffect
+                }
             }
             loadingVideo = true
             fallbackMessage = null
-            val hit = CarVideoAvailabilityCache.checkAndCache(current.videoId)
+            val hit = CarVideoAvailabilityCache.checkAndCache(current.videoId, forceFresh = retrySignal > 0)
             streamInfo = hit
-            if (hit == null) fallbackMessage = "No smooth video feed — playing studio audio"
+            if (hit == null) fallbackMessage = "No smooth video feed — tap Retry or enjoy audio"
             loadingVideo = false
         }
 
@@ -431,6 +489,22 @@ fun CarVideoPlayerOverlay(
                             Text("Starting smooth video…", fontFamily = SFProDisplay, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.W700)
                         } else {
                             Text(fallbackMessage.orEmpty(), fontFamily = SFProDisplay, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.W600, textAlign = TextAlign.Center)
+                            if (!isLocalOnly) {
+                                Spacer(Modifier.height(10.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF375F))
+                                        .clickable {
+                                            retriedOnce = false
+                                            Http.evictConnections()
+                                            retrySignal++
+                                        }
+                                        .padding(horizontal = 20.dp, vertical = 9.dp),
+                                ) {
+                                    Text("Retry Video", fontFamily = SFProDisplay, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.W800)
+                                }
+                            }
                         }
                     }
                 }

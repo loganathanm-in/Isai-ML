@@ -97,12 +97,27 @@ class CarMapsOverlayService : Service() {
     private fun connectController() {
         scope.launch {
             runCatching {
+                controller?.let {
+                    if (it.isConnected) return@launch
+                    it.removeListener(playerListener)
+                    it.release()
+                }
+                controller = null
                 val token = SessionToken(this@CarMapsOverlayService, ComponentName(this@CarMapsOverlayService, PlaybackService::class.java))
                 val c = MediaController.Builder(this@CarMapsOverlayService, token).buildAsync().await()
                 controller = c
                 c.addListener(playerListener)
                 updatePlayIcon(c.isPlaying)
             }
+        }
+    }
+
+    private fun withActiveController(block: (MediaController) -> Unit) {
+        val c = controller
+        if (c != null && c.isConnected) {
+            runCatching { block(c) }
+        } else {
+            connectController()
         }
     }
 
@@ -300,14 +315,14 @@ class CarMapsOverlayService : Service() {
             setPadding(dp(4), 0, dp(4), 0)
         }
         val prevBtn = makeGlassAction("⏮", 20f) {
-            controller?.let { it.seekToPrevious(); it.playWhenReady = true; it.play() }
+            withActiveController { it.seekToPrevious(); it.playWhenReady = true; it.play() }
         }
         val ppBtn = makeGlassAction(if (controller?.isPlaying == true) "⏸" else "▶", 22f) {
-            controller?.let { if (it.isPlaying) it.pause() else { it.playWhenReady = true; it.play() } }
+            withActiveController { if (it.isPlaying) it.pause() else { it.playWhenReady = true; it.play() } }
         }
         playPauseBtn = ppBtn
         val nextBtn = makeGlassAction("⏭", 20f) {
-            controller?.let { it.seekToNextMediaItem(); it.playWhenReady = true; it.play() }
+            withActiveController { it.seekToNextMediaItem(); it.playWhenReady = true; it.play() }
         }
         // IN-PLACE Voice Mic RIGHT OVER Google Maps (never leaves navigation!)
         val micBtn = makeGlassAction("🎤", 20f, isAccent = true) {

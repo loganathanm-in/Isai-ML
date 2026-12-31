@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -14,6 +16,8 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -51,6 +55,8 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.music.bitchord.data.CarAudioFocusBridge
+import com.music.bitchord.data.Http
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.SearchFilter
@@ -64,13 +70,18 @@ import com.music.bitchord.playback.rememberMediaController
 import com.music.bitchord.playback.rememberPlayerState
 import com.music.bitchord.ui.player.rememberArtworkMesh
 import com.music.bitchord.ui.theme.BitChordTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 /**
@@ -92,6 +103,12 @@ class CarMainActivity : AppCompatActivity() {
     private var permissionCallback: ((Boolean) -> Unit)? = null
     private var activeSpeechRecognizer: SpeechRecognizer? = null
     private var pendingVoiceCallback: ((String?) -> Unit)? = null
+    private var voiceDuckFocusReq: AudioFocusRequest? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var voiceReadyWatchdog: Runnable? = null
+    private var voiceHardWatchdog: Runnable? = null
+    private var preferEnInVoice: Boolean = false
+    private var busyRetryUsed: Boolean = false
     private var hasOverlayPermState = mutableStateOf(false)
     private var triggerVoiceOnResume = mutableStateOf(false)
     private var lastKnownSongForPause: Song? = null
@@ -123,9 +140,14 @@ class CarMainActivity : AppCompatActivity() {
     private val systemVoiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { res ->
+        CarAudioFocusBridge.voiceAwakeCommand = false
+        abandonVoiceDuckFocus()
         val spoken = if (res.resultCode == Activity.RESULT_OK) {
             res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         } else null
+        if (!spoken.isNullOrBlank()) {
+            flashVoiceBanner("Running: \"$spoken\"")
+        }
         pendingVoiceCallback?.invoke(spoken)
         pendingVoiceCallback = null
         if (CarPreferences.alwaysListen.value) HelloMLVoiceService.resumeAfterManual(this)
@@ -153,12 +175,61 @@ class CarMainActivity : AppCompatActivity() {
         }
     }
 
+    private fun requestVoiceDuckFocus() {
+        if (!CarPreferences.duckForVoice.value) return
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        runCatching {
+            abandonVoiceDuckFocus()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .setAcceptsDelayedFocusGain(false)
+                .build()
+            voiceDuckFocusReq = req
+            am.requestAudioFocus(req)
+        }
+    }
+
+    private fun abandonVoiceDuckFocus() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        voiceDuckFocusReq?.let { req ->
+            runCatching { am.abandonAudioFocusRequest(req) }
+        }
+        voiceDuckFocusReq = null
+    }
+
+    private fun cancelVoiceWatchdogs() {
+        voiceReadyWatchdog?.let { mainHandler.removeCallbacks(it) }
+        voiceHardWatchdog?.let { mainHandler.removeCallbacks(it) }
+        voiceReadyWatchdog = null
+        voiceHardWatchdog = null
+    }
+
+    private fun cleanupVoiceSession(restoreListeningFlag: Boolean = true) {
+        cancelVoiceWatchdogs()
+        runCatching { activeSpeechRecognizer?.cancel(); activeSpeechRecognizer?.destroy() }
+        activeSpeechRecognizer = null
+        CarAudioFocusBridge.voiceAwakeCommand = false
+        abandonVoiceDuckFocus()
+        if (restoreListeningFlag) {
+            CarVoiceStateBus.update { it.copy(awakeListening = false, rmsLevel = 0f, statusText = "Tap orb to speak") }
+        }
+    }
+
     private fun launchSystemVoiceDialog(onResult: (String?) -> Unit) {
+        cleanupVoiceSession(restoreListeningFlag = true)
         pendingVoiceCallback = onResult
         if (CarPreferences.alwaysListen.value) HelloMLVoiceService.pauseForManual(this)
+        requestVoiceDuckFocus()
+        CarAudioFocusBridge.voiceAwakeCommand = true
+        CarAudioFocusBridge.lastVoiceStartMs = System.currentTimeMillis()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ta-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (preferEnInVoice) "en-IN" else "ta-IN")
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak Tamil song, Next, Video, or Volume…")
         }
         val launched = runCatching { systemVoiceLauncher.launch(intent) }.isSuccess
@@ -171,6 +242,8 @@ class CarMainActivity : AppCompatActivity() {
             val enLaunched = runCatching { systemVoiceLauncher.launch(enIntent) }.isSuccess
             if (!enLaunched) {
                 pendingVoiceCallback = null
+                CarAudioFocusBridge.voiceAwakeCommand = false
+                abandonVoiceDuckFocus()
                 Toast.makeText(this, "Install Google Voice / Speech app on head unit.", Toast.LENGTH_LONG).show()
             }
         }
@@ -181,11 +254,14 @@ class CarMainActivity : AppCompatActivity() {
         voiceBannerVisible.value = true
     }
 
-    private fun startActivityVoice(onResult: (String?) -> Unit) {
-        // 650ms debounce prevents double "tidin-tidin" & ERROR_RECOGNIZER_BUSY!
+    private fun startActivityVoice(onResult: (String?) -> Unit, isRetry: Boolean = false) {
+        // 550ms debounce prevents double trigger & ERROR_RECOGNIZER_BUSY!
         val nowMs = System.currentTimeMillis()
-        if (nowMs - lastMicTapMs < 650L) return
-        lastMicTapMs = nowMs
+        if (!isRetry && nowMs - lastMicTapMs < 550L) return
+        if (!isRetry) {
+            lastMicTapMs = nowMs
+            busyRetryUsed = false
+        }
 
         if (!HelloMLVoiceService.hasMicPermission(this)) {
             permissionCallback = { granted -> if (granted) startActivityVoice(onResult) }
@@ -193,66 +269,117 @@ class CarMainActivity : AppCompatActivity() {
             return
         }
         if (CarPreferences.alwaysListen.value) HelloMLVoiceService.pauseForManual(this)
-        runCatching { activeSpeechRecognizer?.cancel(); activeSpeechRecognizer?.destroy() }
-        activeSpeechRecognizer = null
+        cleanupVoiceSession(restoreListeningFlag = false)
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            flashVoiceBanner("Opening voice dialog…")
+            flashVoiceBanner("Opening Google Voice…")
             launchSystemVoiceDialog(onResult)
             return
         }
 
+        // Gently duck loud car cabin music so the mic hears Dad clearly, NOT the speakers!
+        CarAudioFocusBridge.lastVoiceStartMs = System.currentTimeMillis()
+        CarAudioFocusBridge.voiceAwakeCommand = true
+        requestVoiceDuckFocus()
+
         CarVoiceStateBus.update { it.copy(awakeListening = true, statusText = "Listening…") }
         flashVoiceBanner("Listening… speak Tamil song")
+
+        // Watchdog 1: If recognizer hangs before opening mic within 3s, auto-fallback to Google Voice Dialog!
+        val readyGuard = Runnable {
+            if (activeSpeechRecognizer != null) {
+                flashVoiceBanner("Opening Google Voice…")
+                launchSystemVoiceDialog(onResult)
+            }
+        }
+        voiceReadyWatchdog = readyGuard
+        mainHandler.postDelayed(readyGuard, 3_000L)
+
+        // Watchdog 2: Never stay stuck in "Listening…" longer than 10.5s on any head unit!
+        val hardGuard = Runnable {
+            cleanupVoiceSession(restoreListeningFlag = true)
+            flashVoiceBanner("Timed out — tap Siri orb again")
+            if (CarPreferences.alwaysListen.value) HelloMLVoiceService.resumeAfterManual(this@CarMainActivity)
+        }
+        voiceHardWatchdog = hardGuard
+        mainHandler.postDelayed(hardGuard, 10_500L)
 
         runCatching {
             val sr = SpeechRecognizer.createSpeechRecognizer(this)
             activeSpeechRecognizer = sr
             var gotResult = false
+            var lastPartial = ""
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    voiceReadyWatchdog?.let { mainHandler.removeCallbacks(it) }
+                    voiceReadyWatchdog = null
                     CarVoiceStateBus.update { it.copy(awakeListening = true, statusText = "Listening…") }
                     flashVoiceBanner("Listening… speak now")
                 }
                 override fun onBeginningOfSpeech() {
                     flashVoiceBanner("Hearing your voice…")
                 }
-                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onRmsChanged(rmsdB: Float) {
+                    val lvl = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    CarVoiceStateBus.update { it.copy(rmsLevel = lvl) }
+                }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() {
-                    flashVoiceBanner("Searching Tamil song…")
+                    flashVoiceBanner("Finding Tamil song…")
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
                     val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-                    if (!p.isNullOrEmpty()) flashVoiceBanner("Heard: \"$p\"")
+                    if (!p.isNullOrEmpty()) {
+                        lastPartial = p
+                        flashVoiceBanner("Heard: \"$p\"")
+                    }
                 }
                 override fun onResults(results: Bundle?) {
                     gotResult = true
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-                    CarVoiceStateBus.update { it.copy(awakeListening = false, statusText = "Tap orb to speak") }
-                    runCatching { sr.destroy() }
-                    activeSpeechRecognizer = null
+                        ?.ifBlank { lastPartial }
+                    cleanupVoiceSession(restoreListeningFlag = true)
                     if (!spoken.isNullOrBlank()) {
-                        flashVoiceBanner("Playing: \"$spoken\"")
+                        flashVoiceBanner("Running: \"$spoken\"")
+                        onResult(spoken)
                     } else {
                         flashVoiceBanner("Didn't catch — tap Siri orb again")
                     }
-                    onResult(spoken)
                     if (CarPreferences.alwaysListen.value) HelloMLVoiceService.resumeAfterManual(this@CarMainActivity)
                 }
                 override fun onError(error: Int) {
                     if (gotResult) return
-                    CarVoiceStateBus.update { it.copy(awakeListening = false, statusText = "Tap orb to speak") }
-                    runCatching { sr.destroy() }
-                    activeSpeechRecognizer = null
+                    val savedPartial = lastPartial.trim()
+                    cleanupVoiceSession(restoreListeningFlag = true)
+                    // Salvage heard partial words if Android timed out at the very end!
+                    if (savedPartial.isNotEmpty() &&
+                        (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                    ) {
+                        flashVoiceBanner("Running: \"$savedPartial\"")
+                        onResult(savedPartial)
+                        if (CarPreferences.alwaysListen.value) HelloMLVoiceService.resumeAfterManual(this@CarMainActivity)
+                        return
+                    }
+                    // If ta-IN language pack is missing on AP-92, switch to en-IN permanently for session & retry!
+                    if ((error == 12 || error == 13) && !preferEnInVoice) {
+                        preferEnInVoice = true
+                        mainHandler.postDelayed({ startActivityVoice(onResult, isRetry = true) }, 240L)
+                        return
+                    }
+                    // One clean retry on ERROR_RECOGNIZER_BUSY before opening Google Voice Dialog
+                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && !busyRetryUsed) {
+                        busyRetryUsed = true
+                        mainHandler.postDelayed({ startActivityVoice(onResult, isRetry = true) }, 420L)
+                        return
+                    }
                     if (error == SpeechRecognizer.ERROR_CLIENT ||
                         error == SpeechRecognizer.ERROR_AUDIO ||
                         error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                        error == SpeechRecognizer.ERROR_SERVER
+                        error == SpeechRecognizer.ERROR_SERVER ||
+                        error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
                     ) {
                         flashVoiceBanner("Opening Google Voice…")
-                        launchSystemVoiceDialog(onResult)
-                    } else if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         launchSystemVoiceDialog(onResult)
                     } else {
                         flashVoiceBanner("No speech heard — tap orb again")
@@ -261,13 +388,15 @@ class CarMainActivity : AppCompatActivity() {
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
+            val online = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                val lang = if (HelloMLVoiceService.isOnlineNow(this@CarMainActivity)) "ta-IN" else "en-IN"
+                val lang = if (online && !preferEnInVoice) "ta-IN" else "en-IN"
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-                if (!HelloMLVoiceService.isOnlineNow(this@CarMainActivity)) {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
+                if (!online) {
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
             }
@@ -422,35 +551,47 @@ class CarMainActivity : AppCompatActivity() {
                 if (color != null) dominantColor = color
             }
 
-            // Endless Home + Endless Devotional + Endless Videos states!
-            val homeOrder = remember { mutableStateListOf<CarShelfSpec>().apply { addAll(CarTamilCatalog.SHELVES) } }
-            val shelves = remember { mutableStateMapOf<String, List<Song>>() }
+            // Endless Home + Endless Devotional + Endless Videos states (hydrated INSTANTLY from disk cache!)
+            val cachedHome = remember { CarPreferences.loadShelfCache(this@CarMainActivity, "home") }
+            val homeOrder = remember { mutableStateListOf<CarShelfSpec>().apply { addAll(cachedHome?.first ?: CarTamilCatalog.SHELVES) } }
+            val shelves = remember { mutableStateMapOf<String, List<Song>>().apply { cachedHome?.second?.let { putAll(it) } } }
             var shelvesLoading by remember { mutableStateOf(false) }
             var loadingMoreHome by remember { mutableStateOf(false) }
             var homeCursor by remember { mutableIntStateOf(0) }
+            var lastHomeMoreFailMs by remember { mutableStateOf(0L) }
+            var homeJob by remember { mutableStateOf<Job?>(null) }
 
-            val devotionalOrder = remember { mutableStateListOf<CarShelfSpec>().apply { addAll(CarTamilCatalog.DEVOTIONAL_SHELVES) } }
-            val devotionalShelves = remember { mutableStateMapOf<String, List<Song>>() }
+            val cachedDev = remember { CarPreferences.loadShelfCache(this@CarMainActivity, "devotional") }
+            val devotionalOrder = remember { mutableStateListOf<CarShelfSpec>().apply { addAll(cachedDev?.first ?: CarTamilCatalog.DEVOTIONAL_SHELVES) } }
+            val devotionalShelves = remember { mutableStateMapOf<String, List<Song>>().apply { cachedDev?.second?.let { putAll(it) } } }
             var devotionalLoading by remember { mutableStateOf(false) }
             var loadingMoreDevotional by remember { mutableStateOf(false) }
             var devotionalCursor by remember { mutableIntStateOf(0) }
+            var lastDevMoreFailMs by remember { mutableStateOf(0L) }
+            var devotionalJob by remember { mutableStateOf<Job?>(null) }
             var devotionalQuery by remember { mutableStateOf("") }
             var devotionalSearchResults by remember { mutableStateOf<List<Song>>(emptyList()) }
             var devotionalSearchLoading by remember { mutableStateOf(false) }
+            var devotionalSearchJob by remember { mutableStateOf<Job?>(null) }
 
-            val videoOrder = remember { mutableStateListOf<CarShelfSpec>().apply { addAll(CarTamilCatalog.VIDEO_SHELVES) } }
-            val videoShelves = remember { mutableStateMapOf<String, List<Song>>() }
+            val cachedVid = remember { CarPreferences.loadShelfCache(this@CarMainActivity, "videos") }
+            val videoOrder = remember { mutableStateListOf<CarShelfSpec>().apply { addAll(cachedVid?.first ?: CarTamilCatalog.VIDEO_SHELVES) } }
+            val videoShelves = remember { mutableStateMapOf<String, List<Song>>().apply { cachedVid?.second?.let { putAll(it) } } }
             var videoLoading by remember { mutableStateOf(false) }
             var loadingMoreVideos by remember { mutableStateOf(false) }
             var videoCursor by remember { mutableIntStateOf(0) }
+            var lastVidMoreFailMs by remember { mutableStateOf(0L) }
+            var videoJob by remember { mutableStateOf<Job?>(null) }
             var videoQuery by remember { mutableStateOf("") }
             var videoSearchResults by remember { mutableStateOf<List<Song>>(emptyList()) }
             var videoSearchLoading by remember { mutableStateOf(false) }
+            var videoSearchJob by remember { mutableStateOf<Job?>(null) }
 
             var downloads by remember { mutableStateOf<List<Song>>(emptyList()) }
             var searchQuery by remember { mutableStateOf("") }
             var searchResults by remember { mutableStateOf<List<Song>>(emptyList()) }
             var searchLoading by remember { mutableStateOf(false) }
+            var searchJob by remember { mutableStateOf<Job?>(null) }
 
             val audioManager = remember { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
             val maxVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
@@ -474,39 +615,94 @@ class CarMainActivity : AppCompatActivity() {
                 }
             }
 
-            fun loadSpecs(
-                specs: List<CarShelfSpec>,
+            // Helper: timed search with 1 automatic stale-socket-evict retry (fixes "loads forever after hotspot blip"!)
+            suspend fun fetchSongsWithTimeout(
+                query: String,
                 filter: SearchFilter,
-                target: MutableMap<String, List<Song>>,
-                setLoading: (Boolean) -> Unit,
-            ) {
-                if (!HelloMLVoiceService.isOnlineNow(this@CarMainActivity)) return
-                scope.launch {
-                    setLoading(true)
-                    coroutineScope {
-                        specs.map { spec ->
-                            async(Dispatchers.IO) {
-                                val page = YtMusicRepository.searchPage(spec.query, filter, anonymous = true).getOrNull()
-                                val raw = page?.rows.orEmpty().mapNotNull { row ->
-                                    when (row) {
-                                        is SearchResult.TopTrack -> row.song
-                                        is SearchResult.Track -> row.song
-                                        is SearchResult.Browse -> null
-                                    }
-                                }
-                                spec.id to CarTamilCatalog.filterTamilOnly(raw).take(14)
+                allowTeluguQuery: Boolean = false,
+                limit: Int = 14,
+            ): List<Song> = withContext(Dispatchers.IO) {
+                suspend fun attempt(): List<Song> {
+                    val res = withTimeoutOrNull(10_000L) {
+                        val page = YtMusicRepository.searchPage(query, filter, anonymous = true).getOrNull()
+                        val raw = page?.rows.orEmpty().mapNotNull { row ->
+                            when (row) {
+                                is SearchResult.TopTrack -> row.song
+                                is SearchResult.Track -> row.song
+                                is SearchResult.Browse -> null
                             }
-                        }.awaitAll().forEach { (id, songs) ->
-                            if (songs.isNotEmpty()) target[id] = songs
                         }
+                        CarTamilCatalog.filterAllowed(raw, allowTeluguQuery).take(limit)
                     }
-                    setLoading(false)
+                    return res.orEmpty()
                 }
+                var hits = attempt()
+                if (hits.isEmpty() && HelloMLVoiceService.isOnlineNow(this@CarMainActivity)) {
+                    Http.evictConnections()
+                    delay(250L)
+                    hits = attempt()
+                }
+                hits
             }
 
-            fun loadHome() = loadSpecs(CarTamilCatalog.SHELVES, SearchFilter.SONGS, shelves) { shelvesLoading = it }
-            fun loadDevotional() = loadSpecs(CarTamilCatalog.DEVOTIONAL_SHELVES, SearchFilter.SONGS, devotionalShelves) { devotionalLoading = it }
-            fun loadVideos() = loadSpecs(CarTamilCatalog.VIDEO_SHELVES, SearchFilter.VIDEOS, videoShelves) { videoLoading = it }
+            // Concurrency-limited (max 3 in flight!), guaranteed finally { setLoading(false) }, disk-cached!
+            fun loadSpecs(
+                cacheKey: String,
+                specs: List<CarShelfSpec>,
+                orderList: MutableList<CarShelfSpec>,
+                filter: SearchFilter,
+                target: MutableMap<String, List<Song>>,
+                existingJob: Job?,
+                setJob: (Job?) -> Unit,
+                setLoading: (Boolean) -> Unit,
+            ) {
+                val onlineNow = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                isOnline = onlineNow
+                if (!onlineNow) {
+                    setLoading(false)
+                    return
+                }
+                existingJob?.cancel()
+                val job = scope.launch {
+                    setLoading(true)
+                    try {
+                        val gate = Semaphore(3)
+                        val results = coroutineScope {
+                            specs.map { spec ->
+                                async(Dispatchers.IO) {
+                                    gate.withPermit {
+                                        spec.id to fetchSongsWithTimeout(spec.query, filter, allowTeluguQuery = false, limit = 14)
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                        var anyAdded = false
+                        results.forEach { (id, songs) ->
+                            if (songs.isNotEmpty()) {
+                                target[id] = songs
+                                anyAdded = true
+                            }
+                        }
+                        if (anyAdded) {
+                            withContext(Dispatchers.IO) {
+                                CarPreferences.saveShelfCache(this@CarMainActivity, cacheKey, orderList.toList(), target.toMap())
+                            }
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        // Never hang spinner on transient errors!
+                    } finally {
+                        setLoading(false)
+                        setJob(null)
+                    }
+                }
+                setJob(job)
+            }
+
+            fun loadHome() = loadSpecs("home", CarTamilCatalog.SHELVES, homeOrder, SearchFilter.SONGS, shelves, homeJob, { homeJob = it }, { shelvesLoading = it })
+            fun loadDevotional() = loadSpecs("devotional", CarTamilCatalog.DEVOTIONAL_SHELVES, devotionalOrder, SearchFilter.SONGS, devotionalShelves, devotionalJob, { devotionalJob = it }, { devotionalLoading = it })
+            fun loadVideos() = loadSpecs("videos", CarTamilCatalog.VIDEO_SHELVES, videoOrder, SearchFilter.VIDEOS, videoShelves, videoJob, { videoJob = it }, { videoLoading = it })
 
             fun loadMoreFromPool(
                 pool: List<CarShelfSpec>,
@@ -514,10 +710,20 @@ class CarMainActivity : AppCompatActivity() {
                 target: MutableMap<String, List<Song>>,
                 filter: SearchFilter,
                 cursor: Int,
+                lastFailMs: Long,
                 updateCursor: (Int) -> Unit,
+                updateLastFail: (Long) -> Unit,
                 setLoading: (Boolean) -> Unit,
             ) {
-                if (!HelloMLVoiceService.isOnlineNow(this@CarMainActivity)) return
+                val now = System.currentTimeMillis()
+                // 6s failure cooldown + cap at 26 shelves so AP-92 never enters a request storm or OOM!
+                if (now - lastFailMs < 6_000L || order.size >= 26) return
+                val onlineNow = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                isOnline = onlineNow
+                if (!onlineNow) {
+                    setLoading(false)
+                    return
+                }
                 setLoading(true)
                 val suffixes = listOf("evergreen hits", "super hit classics", "golden melodies", "best collection", "nonstop classics")
                 val batch = (0 until 3).map { offset ->
@@ -530,97 +736,109 @@ class CarMainActivity : AppCompatActivity() {
                         query = "${base.query} ${suffixes[cycle % suffixes.size]}",
                     )
                 }
-                updateCursor(cursor + 3)
-                order.addAll(batch)
                 scope.launch {
-                    coroutineScope {
-                        batch.map { spec ->
-                            async(Dispatchers.IO) {
-                                val page = YtMusicRepository.searchPage(spec.query, filter, anonymous = true).getOrNull()
-                                val raw = page?.rows.orEmpty().mapNotNull { row ->
-                                    when (row) {
-                                        is SearchResult.TopTrack -> row.song
-                                        is SearchResult.Track -> row.song
-                                        is SearchResult.Browse -> null
+                    try {
+                        val gate = Semaphore(2)
+                        val fetched = coroutineScope {
+                            batch.map { spec ->
+                                async(Dispatchers.IO) {
+                                    gate.withPermit {
+                                        spec to fetchSongsWithTimeout(spec.query, filter, allowTeluguQuery = false, limit = 14).shuffled()
                                     }
                                 }
-                                spec.id to CarTamilCatalog.filterTamilOnly(raw).shuffled().take(14)
-                            }
-                        }.awaitAll().forEach { (id, songs) ->
-                            if (songs.isNotEmpty()) target[id] = songs
+                            }.awaitAll()
                         }
+                        var added = 0
+                        fetched.forEach { (spec, songs) ->
+                            if (songs.isNotEmpty()) {
+                                target[spec.id] = songs
+                                if (order.none { it.id == spec.id }) order.add(spec)
+                                added++
+                            }
+                        }
+                        if (added > 0) {
+                            updateCursor(cursor + 3)
+                            updateLastFail(0L)
+                        } else {
+                            updateLastFail(System.currentTimeMillis())
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        updateLastFail(System.currentTimeMillis())
+                    } finally {
+                        setLoading(false)
                     }
-                    setLoading(false)
                 }
             }
 
             fun runSearch(query: String) {
                 val clean = query.trim()
                 if (clean.isEmpty()) return
-                scope.launch {
+                searchJob?.cancel()
+                searchJob = scope.launch {
                     searchLoading = true
-                    if (!isOnline) {
-                        val match = downloads.filter { it.title.contains(clean, true) || it.artist.contains(clean, true) }
-                        searchResults = if (match.isEmpty()) listOfNotNull(CarTamilCatalog.findBestOfflineMatch(clean, downloads)) else match
-                    } else {
-                        val wantsTelugu = allowTelugu && CarTamilCatalog.isExplicitlyTelugu(clean)
-                        val localized = CarTamilCatalog.localizeQuery(clean, wantsTelugu)
-                        searchResults = withContext(Dispatchers.IO) {
-                            val page = YtMusicRepository.searchPage(localized, SearchFilter.SONGS, anonymous = true).getOrNull()
-                            val extracted = page?.rows.orEmpty().mapNotNull { row ->
-                                when (row) {
-                                    is SearchResult.TopTrack -> row.song
-                                    is SearchResult.Track -> row.song
-                                    is SearchResult.Browse -> null
-                                }
+                    try {
+                        val onlineNow = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                        isOnline = onlineNow
+                        if (!onlineNow) {
+                            val match = downloads.filter { it.title.contains(clean, true) || it.artist.contains(clean, true) }
+                            searchResults = if (match.isEmpty()) listOfNotNull(CarTamilCatalog.findBestOfflineMatch(clean, downloads)) else match
+                        } else {
+                            val wantsTelugu = allowTelugu && CarTamilCatalog.isExplicitlyTelugu(clean)
+                            val localized = CarTamilCatalog.localizeQuery(clean, wantsTelugu)
+                            val hits = fetchSongsWithTimeout(localized, SearchFilter.SONGS, allowTeluguQuery = wantsTelugu, limit = 25)
+                            searchResults = hits
+                            if (hits.isEmpty()) {
+                                Toast.makeText(this@CarMainActivity, "Slow network or no match — try again", Toast.LENGTH_SHORT).show()
                             }
-                            CarTamilCatalog.filterAllowed(extracted, wantsTelugu).take(25)
                         }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } finally {
+                        searchLoading = false
                     }
-                    searchLoading = false
                 }
             }
 
             fun runDevotionalSearch(query: String) {
                 val clean = query.trim()
-                if (clean.isEmpty() || !isOnline) return
-                scope.launch {
+                if (clean.isEmpty()) return
+                val onlineNow = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                isOnline = onlineNow
+                if (!onlineNow) return
+                devotionalSearchJob?.cancel()
+                devotionalSearchJob = scope.launch {
                     devotionalSearchLoading = true
-                    val q = if (clean.contains("devotional", true) || clean.contains("பக்தி")) clean else "$clean tamil devotional songs"
-                    devotionalSearchResults = withContext(Dispatchers.IO) {
-                        val page = YtMusicRepository.searchPage(q, SearchFilter.SONGS, anonymous = true).getOrNull()
-                        val raw = page?.rows.orEmpty().mapNotNull { row ->
-                            when (row) {
-                                is SearchResult.TopTrack -> row.song
-                                is SearchResult.Track -> row.song
-                                is SearchResult.Browse -> null
-                            }
-                        }
-                        CarTamilCatalog.filterTamilOnly(raw).take(24)
+                    try {
+                        val q = if (clean.contains("devotional", true) || clean.contains("பக்தி")) clean else "$clean tamil devotional songs"
+                        devotionalSearchResults = fetchSongsWithTimeout(q, SearchFilter.SONGS, allowTeluguQuery = false, limit = 24)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } finally {
+                        devotionalSearchLoading = false
                     }
-                    devotionalSearchLoading = false
                 }
             }
 
             fun runVideoSearch(query: String) {
                 val clean = query.trim()
-                if (clean.isEmpty() || !isOnline) return
-                scope.launch {
+                if (clean.isEmpty()) return
+                val onlineNow = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                isOnline = onlineNow
+                if (!onlineNow) return
+                videoSearchJob?.cancel()
+                videoSearchJob = scope.launch {
                     videoSearchLoading = true
-                    val wantsTelugu = allowTelugu && CarTamilCatalog.isExplicitlyTelugu(clean)
-                    val q = if (clean.contains("tamil", true) || wantsTelugu) "$clean video" else "$clean tamil video song"
-                    videoSearchResults = withContext(Dispatchers.IO) {
-                        val page = YtMusicRepository.searchPage(q, SearchFilter.VIDEOS, anonymous = true).getOrNull()
-                        val raw = page?.rows.orEmpty().mapNotNull { row ->
-                            when (row) {
-                                is SearchResult.TopTrack -> row.song
-                                is SearchResult.Track -> row.song
-                                is SearchResult.Browse -> null
-                            }
-                        }
-                        CarTamilCatalog.filterAllowed(raw, wantsTelugu).take(24)
+                    try {
+                        val wantsTelugu = allowTelugu && CarTamilCatalog.isExplicitlyTelugu(clean)
+                        val q = if (clean.contains("tamil", true) || wantsTelugu) "$clean video" else "$clean tamil video song"
+                        videoSearchResults = fetchSongsWithTimeout(q, SearchFilter.VIDEOS, allowTeluguQuery = wantsTelugu, limit = 24)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } finally {
+                        videoSearchLoading = false
                     }
-                    videoSearchLoading = false
                 }
             }
 
@@ -635,31 +853,43 @@ class CarMainActivity : AppCompatActivity() {
                     is CarVoiceCommand.VolumeDown -> {
                         val next = ((audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / maxVol).toInt() - cmd.stepPercent).coerceIn(0, 100)
                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * next / 100f).roundToInt(), AudioManager.FLAG_SHOW_UI)
+                        flashVoiceBanner("Volume $next%")
                     }
                     is CarVoiceCommand.VolumeUp -> {
                         val next = ((audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / maxVol).toInt() + cmd.stepPercent).coerceIn(0, 100)
                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * next / 100f).roundToInt(), AudioManager.FLAG_SHOW_UI)
+                        flashVoiceBanner("Volume $next%")
                     }
                     is CarVoiceCommand.VolumeSet -> {
                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * cmd.percent / 100f).roundToInt(), AudioManager.FLAG_SHOW_UI)
+                        flashVoiceBanner("Volume ${cmd.percent}%")
                     }
-                    CarVoiceCommand.Mute -> audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
-                    CarVoiceCommand.Unmute -> audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * 0.55f).roundToInt(), AudioManager.FLAG_SHOW_UI)
-                    CarVoiceCommand.Next -> c?.let { it.seekToNextMediaItem(); it.playWhenReady = true; it.play() }
-                    CarVoiceCommand.Previous -> c?.let { it.seekToPrevious(); it.playWhenReady = true; it.play() }
-                    CarVoiceCommand.Pause -> c?.pause()
-                    CarVoiceCommand.Resume -> c?.let { it.playWhenReady = true; it.play() }
-                    CarVoiceCommand.OpenDownloads -> { videoOpen = false; fullPlayerOpen = false; activeTab = CarTab.DOWNLOADS; loadDownloads() }
-                    CarVoiceCommand.OpenDevotional -> { videoOpen = false; fullPlayerOpen = false; activeTab = CarTab.DEVOTIONAL; if (isOnline && devotionalShelves.isEmpty()) loadDevotional() }
+                    CarVoiceCommand.Mute -> {
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+                        flashVoiceBanner("Muted")
+                    }
+                    CarVoiceCommand.Unmute -> {
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * 0.55f).roundToInt(), AudioManager.FLAG_SHOW_UI)
+                        flashVoiceBanner("Sound on")
+                    }
+                    CarVoiceCommand.Next -> c?.let { it.seekToNextMediaItem(); it.playWhenReady = true; it.play(); flashVoiceBanner("Next song") }
+                    CarVoiceCommand.Previous -> c?.let { it.seekToPrevious(); it.playWhenReady = true; it.play(); flashVoiceBanner("Previous song") }
+                    CarVoiceCommand.Pause -> c?.let { it.pause(); flashVoiceBanner("Paused") }
+                    CarVoiceCommand.Resume -> c?.let { it.playWhenReady = true; it.play(); flashVoiceBanner("Playing") }
+                    CarVoiceCommand.OpenDownloads -> { videoOpen = false; fullPlayerOpen = false; activeTab = CarTab.DOWNLOADS; loadDownloads(); flashVoiceBanner("Opening Saved") }
+                    CarVoiceCommand.OpenDevotional -> { videoOpen = false; fullPlayerOpen = false; activeTab = CarTab.DEVOTIONAL; if (HelloMLVoiceService.isOnlineNow(this@CarMainActivity) && devotionalShelves.isEmpty()) loadDevotional(); flashVoiceBanner("Opening Devotional") }
                     CarVoiceCommand.OpenMaps -> {
                         videoOpen = false
                         if (mapsOverlayEnabled && Settings.canDrawOverlays(this@CarMainActivity)) CarMapsOverlayService.show(this@CarMainActivity)
                         HelloMLVoiceService.openGoogleMaps(this@CarMainActivity)
                     }
-                    CarVoiceCommand.OpenVideo -> { fullPlayerOpen = false; videoOpen = true }
-                    CarVoiceCommand.CloseVideo -> { videoOpen = false }
+                    CarVoiceCommand.OpenVideo -> { fullPlayerOpen = false; videoOpen = true; flashVoiceBanner("Opening Video") }
+                    CarVoiceCommand.CloseVideo -> { videoOpen = false; flashVoiceBanner("Back to Audio") }
                     CarVoiceCommand.DownloadCurrent -> playerState.song?.let { s ->
-                        if (s.localUri == null) Downloads.enqueue(this@CarMainActivity, s, from = "ML Royal Home")
+                        if (s.localUri == null) {
+                            Downloads.enqueue(this@CarMainActivity, s, from = "ML Royal Home")
+                            flashVoiceBanner("Saving ${s.title.take(22)}")
+                        }
                     }
                     is CarVoiceCommand.PlaySong -> {
                         scope.launch {
@@ -668,26 +898,28 @@ class CarMainActivity : AppCompatActivity() {
                                 val idx = downloads.indexOfFirst { (it.localUri ?: it.videoId) == (localHit.localUri ?: localHit.videoId) }.coerceAtLeast(0)
                                 c.playSongs(downloads, idx)
                                 c.playWhenReady = true; c.prepare(); c.play()
+                                flashVoiceBanner("Playing offline: ${localHit.title.take(24)}")
                                 return@launch
                             }
-                            if (!isOnline || c == null) return@launch
-                            val localized = CarTamilCatalog.localizeQuery(cmd.query, cmd.allowTelugu)
-                            val songs = withContext(Dispatchers.IO) {
-                                val p = YtMusicRepository.searchPage(localized, SearchFilter.SONGS, anonymous = true).getOrNull()
-                                val raw = p?.rows.orEmpty().mapNotNull { row ->
-                                    when (row) {
-                                        is SearchResult.TopTrack -> row.song
-                                        is SearchResult.Track -> row.song
-                                        is SearchResult.Browse -> null
-                                    }
-                                }
-                                CarTamilCatalog.filterAllowed(raw, cmd.allowTelugu).take(20)
+                            val onlineNow = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                            isOnline = onlineNow
+                            if (!onlineNow) {
+                                flashVoiceBanner("Offline — \"${cmd.query}\" not saved")
+                                return@launch
                             }
+                            if (c == null) {
+                                flashVoiceBanner("Player starting — try again")
+                                return@launch
+                            }
+                            flashVoiceBanner("Searching \"${cmd.query}\"…")
+                            val localized = CarTamilCatalog.localizeQuery(cmd.query, cmd.allowTelugu)
+                            val songs = fetchSongsWithTimeout(localized, SearchFilter.SONGS, allowTeluguQuery = cmd.allowTelugu, limit = 20)
                             if (songs.isNotEmpty()) {
                                 c.playSongs(songs, 0)
                                 c.playWhenReady = true; c.prepare(); c.play()
+                                flashVoiceBanner("Playing ${songs.first().title.take(26)}")
                             } else {
-                                Toast.makeText(this@CarMainActivity, "No Tamil match for \"${cmd.query}\"", Toast.LENGTH_SHORT).show()
+                                flashVoiceBanner("No Tamil match for \"${cmd.query}\"")
                             }
                         }
                     }
@@ -704,28 +936,62 @@ class CarMainActivity : AppCompatActivity() {
                 }
             }
 
-            // Network watcher
+            // Robust Network Watcher: catches reconnects, hotspot handovers & capability changes,
+            // evicts zombie OkHttp sockets + stale IP-bound video URLs instantly!
             DisposableEffect(Unit) {
                 val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-                val cb = object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) {
-                        runOnUiThread {
-                            val now = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
-                            val wasOff = !isOnline
-                            isOnline = now
-                            if (wasOff && now) {
-                                if (shelves.isEmpty()) loadHome()
-                                if (devotionalShelves.isEmpty()) loadDevotional()
-                                if (videoShelves.isEmpty()) loadVideos()
-                            }
+                val refreshNet: (Boolean) -> Unit = { forceEvict ->
+                    runOnUiThread {
+                        val now = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                        val reconnected = !isOnline && now
+                        isOnline = now
+                        if (reconnected || forceEvict) {
+                            Http.evictConnections()
+                            CarVideoAvailabilityCache.clearAll()
+                        }
+                        if (reconnected) {
+                            if (shelves.isEmpty() || shelvesLoading) loadHome()
+                            else if (activeTab == CarTab.DEVOTIONAL && devotionalShelves.isEmpty()) loadDevotional()
+                            else if (activeTab == CarTab.VIDEOS && videoShelves.isEmpty()) loadVideos()
                         }
                     }
+                }
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) = refreshNet(true)
+                    override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = refreshNet(false)
                     override fun onLost(network: Network) {
-                        runOnUiThread { isOnline = HelloMLVoiceService.isOnlineNow(this@CarMainActivity) }
+                        runOnUiThread {
+                            isOnline = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                            Http.evictConnections()
+                            CarVideoAvailabilityCache.clearAll()
+                        }
                     }
                 }
-                runCatching { cm.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb) }
+                runCatching {
+                    cm.registerNetworkCallback(
+                        NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+                        cb,
+                    )
+                }
                 onDispose { runCatching { cm.unregisterNetworkCallback(cb) } }
+            }
+
+            // Calm 15s health watchdog: prevents stale "offline" lock & auto-recovers empty shelves!
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(15_000L)
+                    val now = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                    if (now != isOnline) {
+                        isOnline = now
+                        if (now) {
+                            Http.evictConnections()
+                            CarVideoAvailabilityCache.clearAll()
+                        }
+                    }
+                    if (now && shelves.isEmpty() && !shelvesLoading) loadHome()
+                    if (now && activeTab == CarTab.DEVOTIONAL && devotionalShelves.isEmpty() && !devotionalLoading) loadDevotional()
+                    if (now && activeTab == CarTab.VIDEOS && videoShelves.isEmpty() && !videoLoading) loadVideos()
+                }
             }
 
             LaunchedEffect(Unit) {
@@ -743,12 +1009,16 @@ class CarMainActivity : AppCompatActivity() {
             LaunchedEffect(Unit) { CarVoiceStateBus.libraryRefresh.collect { loadDownloads() } }
             LaunchedEffect(Unit) {
                 loadDownloads()
-                if (isOnline) {
+                // Stagger startup calls: HOME loads FIRST cleanly, then Devotional/Videos (zero 17-request jam!)
+                if (HelloMLVoiceService.isOnlineNow(this@CarMainActivity)) {
+                    isOnline = true
                     loadHome()
-                    loadDevotional()
-                    loadVideos()
+                    delay(1_800L)
+                    if (devotionalShelves.isEmpty() || activeTab == CarTab.DEVOTIONAL) loadDevotional()
+                    delay(1_800L)
+                    if (videoShelves.isEmpty() || activeTab == CarTab.VIDEOS) loadVideos()
                 }
-                // v4: NEVER auto-start mic unless user explicitly turned alwaysListen ON in Settings!
+                // v4+: NEVER auto-start mic unless user explicitly turned alwaysListen ON in Settings!
                 if (hasMicPermission && alwaysListen) HelloMLVoiceService.start(this@CarMainActivity)
             }
 
@@ -773,14 +1043,14 @@ class CarMainActivity : AppCompatActivity() {
                         shelvesLoading = shelvesLoading,
                         loadingMoreHome = loadingMoreHome,
                         onLoadMoreHome = {
-                            if (!loadingMoreHome) loadMoreFromPool(CarTamilCatalog.ENDLESS_HOME_POOL, homeOrder, shelves, SearchFilter.SONGS, homeCursor, { homeCursor = it }, { loadingMoreHome = it })
+                            if (!loadingMoreHome) loadMoreFromPool(CarTamilCatalog.ENDLESS_HOME_POOL, homeOrder, shelves, SearchFilter.SONGS, homeCursor, lastHomeMoreFailMs, { homeCursor = it }, { lastHomeMoreFailMs = it }, { loadingMoreHome = it })
                         },
                         devotionalOrder = devotionalOrder,
                         devotionalShelves = devotionalShelves,
                         devotionalLoading = devotionalLoading,
                         loadingMoreDevotional = loadingMoreDevotional,
                         onLoadMoreDevotional = {
-                            if (!loadingMoreDevotional) loadMoreFromPool(CarTamilCatalog.ENDLESS_DEVOTIONAL_POOL, devotionalOrder, devotionalShelves, SearchFilter.SONGS, devotionalCursor, { devotionalCursor = it }, { loadingMoreDevotional = it })
+                            if (!loadingMoreDevotional) loadMoreFromPool(CarTamilCatalog.ENDLESS_DEVOTIONAL_POOL, devotionalOrder, devotionalShelves, SearchFilter.SONGS, devotionalCursor, lastDevMoreFailMs, { devotionalCursor = it }, { lastDevMoreFailMs = it }, { loadingMoreDevotional = it })
                         },
                         devotionalQuery = devotionalQuery,
                         devotionalSearchResults = devotionalSearchResults,
@@ -793,7 +1063,7 @@ class CarMainActivity : AppCompatActivity() {
                         videoLoading = videoLoading,
                         loadingMoreVideos = loadingMoreVideos,
                         onLoadMoreVideos = {
-                            if (!loadingMoreVideos) loadMoreFromPool(CarTamilCatalog.ENDLESS_VIDEO_POOL, videoOrder, videoShelves, SearchFilter.VIDEOS, videoCursor, { videoCursor = it }, { loadingMoreVideos = it })
+                            if (!loadingMoreVideos) loadMoreFromPool(CarTamilCatalog.ENDLESS_VIDEO_POOL, videoOrder, videoShelves, SearchFilter.VIDEOS, videoCursor, lastVidMoreFailMs, { videoCursor = it }, { lastVidMoreFailMs = it }, { loadingMoreVideos = it })
                         },
                         videoQuery = videoQuery,
                         videoSearchResults = videoSearchResults,
@@ -814,14 +1084,22 @@ class CarMainActivity : AppCompatActivity() {
                         onRefreshVideos = ::loadVideos,
                         onRefreshDownloads = ::loadDownloads,
                         onPlayFromList = { list, index ->
-                            val c = controller ?: return@CarDashboardScreen
+                            val c = controller
+                            if (c == null) {
+                                Toast.makeText(this@CarMainActivity, "Starting player… tap song again", Toast.LENGTH_SHORT).show()
+                                return@CarDashboardScreen
+                            }
                             scope.launch {
                                 c.playSongs(list, index)
                                 c.playWhenReady = true; c.prepare(); c.play()
                             }
                         },
                         onPlayVideoFromList = { list, index ->
-                            val c = controller ?: return@CarDashboardScreen
+                            val c = controller
+                            if (c == null) {
+                                Toast.makeText(this@CarMainActivity, "Starting player… tap video again", Toast.LENGTH_SHORT).show()
+                                return@CarDashboardScreen
+                            }
                             scope.launch {
                                 c.playSongs(list, index)
                                 c.playWhenReady = true; c.prepare(); c.play()
@@ -976,6 +1254,8 @@ class CarMainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        // Release hardware mic & duck focus cleanly so switching to Maps never locks the mic!
+        cleanupVoiceSession(restoreListeningFlag = true)
         lastKnownSongForPause?.let { s ->
             CarPreferences.saveLastSong(this, s, lastKnownPosMsForPause)
         }
@@ -991,7 +1271,8 @@ class CarMainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        runCatching { activeSpeechRecognizer?.destroy() }
+        cleanupVoiceSession(restoreListeningFlag = true)
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
