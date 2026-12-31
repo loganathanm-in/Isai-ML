@@ -31,11 +31,11 @@ import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.music.bitchord.R
+import com.music.bitchord.data.CarAudioFocusBridge
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
-import com.music.bitchord.data.model.Song
 import com.music.bitchord.download.Downloads
 import com.music.bitchord.playback.PlaybackService
 import com.music.bitchord.playback.playSongs
@@ -61,7 +61,7 @@ data class CarVoiceStatus(
     val pausedByUser: Boolean = false,
     val awakeListening: Boolean = false,
     val busy: Boolean = false,
-    val statusText: String = "Say \"Hello ML\" anytime",
+    val statusText: String = "Say \"Hello ML\" or \"Hello\"",
     val lastHeard: String = "",
     val lastReply: String = "",
     val speechAvailable: Boolean = false,
@@ -71,14 +71,17 @@ data class CarVoiceStatus(
 
 enum class CarNavEvent {
     OPEN_DOWNLOADS,
+    OPEN_DEVOTIONAL,
     OPEN_MAPS,
+    OPEN_VIDEO,
+    CLOSE_VIDEO,
 }
 
 object CarVoiceStateBus {
     private val _status = MutableStateFlow(CarVoiceStatus())
     val status: StateFlow<CarVoiceStatus> = _status.asStateFlow()
 
-    private val _navEvents = MutableSharedFlow<CarNavEvent>(extraBufferCapacity = 4)
+    private val _navEvents = MutableSharedFlow<CarNavEvent>(extraBufferCapacity = 6)
     val navEvents: SharedFlow<CarNavEvent> = _navEvents.asSharedFlow()
 
     private val _libraryRefresh = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
@@ -98,15 +101,16 @@ object CarVoiceStateBus {
 }
 
 /**
- * Always-on hands-free "Hello ML" voice service optimized for myTVS AP-92.
+ * Upgraded anti-stutter hands-free "Hello ML" / "Hello" background voice service.
  *
- * - Runs in background even while Google Maps is in foreground.
- * - Uses Android transient-ducking AudioFocus while listening so car music
- *   smoothly lowers without permanently changing Dad's volume level.
- * - Works online (strict Tamil auto-search + auto-play #1 match) AND offline
- *   (fuzzy search inside My Downloads + local head-unit/USB music).
- * - Handles Tamil / Tanglish / North-Chennai colloquial commands directly:
- *   volume up/down/set/mute, next, previous, pause, resume, download, maps.
+ * Key fixes in v2:
+ *  - Calm 1,500ms standby restart cycle (fixes aggressive 320ms loop chopping music!).
+ *  - Coordinates with PlaybackService via CarAudioFocusBridge so standby SpeechRecognizer
+ *    ticks NEVER pause music, while Google Maps turn-by-turn directions STILL duck cleanly to 18%!
+ *  - Releases AudioFocus & waits 180ms BEFORE calling playSongs() + explicit playWhenReady=true/play()
+ *    so voice-requested songs ("Hello ML muthumani") AUTO-PLAY IMMEDIATELY at full volume!
+ *  - Supports strict TAMIL ONLY + on-demand TELUGU (zero Hindi/English/Malayalam/Kannada!).
+ *  - Supports Devotional ("Murugan", "Vinayagar", "Amman", "Perumal") & HD Video commands!
  */
 class HelloMLVoiceService : Service() {
 
@@ -139,7 +143,7 @@ class HelloMLVoiceService : Service() {
         super.onCreate()
         CarPreferences.init(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        toneGen = runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 55) }.getOrNull()
+        toneGen = runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 48) }.getOrNull()
         createNotificationChannel()
         initTts()
         connectMediaController()
@@ -159,8 +163,10 @@ class HelloMLVoiceService : Service() {
             }
             ACTION_TOGGLE_PAUSE -> {
                 pausedByUser = !pausedByUser
+                CarAudioFocusBridge.voiceStandbyActive = !pausedByUser
                 if (pausedByUser) {
                     awakeMode = false
+                    CarAudioFocusBridge.voiceAwakeCommand = false
                     stopRecognizer()
                     abandonDuckFocus()
                     CarVoiceStateBus.update {
@@ -169,36 +175,34 @@ class HelloMLVoiceService : Service() {
                             pausedByUser = true,
                             awakeListening = false,
                             rmsLevel = 0f,
-                            statusText = "Voice mic paused · Tap to resume",
+                            statusText = "Mic paused · Tap Speak anytime",
                         )
                     }
-                    updateNotification("Mic paused — tap Resume to enable \"${CarPreferences.wakePhrase.value}\"")
+                    updateNotification("Mic paused — tap Resume anytime")
                 } else {
                     CarVoiceStateBus.update {
                         it.copy(
                             running = true,
                             pausedByUser = false,
-                            statusText = "Say \"${CarPreferences.wakePhrase.value}\" anytime",
+                            statusText = wakeHint(),
                         )
                     }
                     updateNotification("Listening for \"${CarPreferences.wakePhrase.value}\"")
-                    scheduleRestart(250L)
+                    scheduleRestart(600L)
                 }
                 return START_STICKY
             }
             ACTION_TRIGGER_AWAKE -> {
                 pausedByUser = false
+                CarAudioFocusBridge.voiceStandbyActive = true
                 enterAwakeMode(speakPrompt = false)
                 return START_STICKY
             }
             ACTION_RESUME -> {
                 pausedByUser = false
+                CarAudioFocusBridge.voiceStandbyActive = true
                 CarVoiceStateBus.update {
-                    it.copy(
-                        running = true,
-                        pausedByUser = false,
-                        statusText = "Say \"${CarPreferences.wakePhrase.value}\" anytime",
-                    )
+                    it.copy(running = true, pausedByUser = false, statusText = wakeHint())
                 }
             }
         }
@@ -209,36 +213,37 @@ class HelloMLVoiceService : Service() {
         } else {
             false
         }
+        CarAudioFocusBridge.voiceStandbyActive = !pausedByUser && srAvailable
         CarVoiceStateBus.update {
             it.copy(
                 running = true,
                 pausedByUser = pausedByUser,
                 speechAvailable = srAvailable,
                 onDeviceOfflineAvailable = onDevice,
-                statusText = if (srAvailable) {
-                    "Say \"${CarPreferences.wakePhrase.value}\" anytime"
-                } else {
-                    "Install Google Speech service for voice control"
-                },
+                statusText = if (srAvailable) wakeHint() else "Voice service unavailable — install Google Speech",
             )
         }
         if (!pausedByUser && srAvailable) {
-            scheduleRestart(300L)
+            scheduleRestart(900L)
         }
         return START_STICKY
+    }
+
+    private fun wakeHint(): String {
+        val w = CarPreferences.wakePhrase.value.replaceFirstChar { it.uppercase() }
+        return if (CarPreferences.allowBareHello.value) "Say \"$w\" or \"Hello\" anytime"
+        else "Say \"$w\" anytime"
     }
 
     private fun initTts() {
         runCatching {
             tts = TextToSpeech(this) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    val locTa = Locale("ta", "IN")
-                    val locEn = Locale("en", "IN")
-                    val res = tts?.setLanguage(locEn) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                    val res = tts?.setLanguage(Locale("en", "IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        tts?.setLanguage(locTa)
+                        tts?.setLanguage(Locale("ta", "IN"))
                     }
-                    tts?.setSpeechRate(1.05f)
+                    tts?.setSpeechRate(1.06f)
                     ttsReady = true
                 }
             }
@@ -264,6 +269,7 @@ class HelloMLVoiceService : Service() {
 
     private fun enterAwakeMode(speakPrompt: Boolean) {
         awakeMode = true
+        CarAudioFocusBridge.voiceAwakeCommand = true
         awakeDeadlineMs = System.currentTimeMillis() + 9_500L
         wakeTriggeredFromPartial = false
         lastPartialText = ""
@@ -274,7 +280,7 @@ class HelloMLVoiceService : Service() {
                 running = true,
                 pausedByUser = false,
                 awakeListening = true,
-                statusText = "Listening — tell song, next, or volume…",
+                statusText = "Listening — tell song, next, video, or volume…",
             )
         }
         updateNotification("Listening for your command…")
@@ -282,19 +288,16 @@ class HelloMLVoiceService : Service() {
             speakShort("Yes, sollunga")
         }
         stopRecognizer()
-        scheduleRestart(if (speakPrompt) 750L else 180L)
+        scheduleRestart(if (speakPrompt) 800L else 220L)
     }
 
     private fun exitAwakeMode() {
         awakeMode = false
+        CarAudioFocusBridge.voiceAwakeCommand = false
         wakeTriggeredFromPartial = false
         abandonDuckFocus()
         CarVoiceStateBus.update {
-            it.copy(
-                awakeListening = false,
-                rmsLevel = 0f,
-                statusText = "Say \"${CarPreferences.wakePhrase.value}\" anytime",
-            )
+            it.copy(awakeListening = false, rmsLevel = 0f, statusText = wakeHint())
         }
         updateNotification("Listening for \"${CarPreferences.wakePhrase.value}\"")
     }
@@ -306,7 +309,7 @@ class HelloMLVoiceService : Service() {
             restartScheduled = false
             if (destroyed || pausedByUser || executing) return@postDelayed
             if (System.currentTimeMillis() < speakingUntilMs) {
-                scheduleRestart(350L)
+                scheduleRestart(450L)
                 return@postDelayed
             }
             if (awakeMode && System.currentTimeMillis() > awakeDeadlineMs) {
@@ -327,10 +330,18 @@ class HelloMLVoiceService : Service() {
     private fun startListeningOnce() {
         if (destroyed || pausedByUser || executing) return
         if (!hasMicPermission(this) || !SpeechRecognizer.isRecognitionAvailable(this)) return
+        // Do not fight an active phone call!
+        val mode = audioManager.mode
+        if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL) {
+            scheduleRestart(3_000L)
+            return
+        }
         stopRecognizer()
+        CarAudioFocusBridge.lastVoiceStartMs = System.currentTimeMillis()
+        CarAudioFocusBridge.voiceStandbyActive = true
 
         val online = isOnlineNow(this)
-        val preferOffline = !online || !awakeMode
+        val preferOffline = !online
 
         runCatching {
             val sr = SpeechRecognizer.createSpeechRecognizer(this).also { created ->
@@ -344,8 +355,8 @@ class HelloMLVoiceService : Service() {
                     override fun onBeginningOfSpeech() = Unit
 
                     override fun onRmsChanged(rmsdB: Float) {
-                        val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                         if (awakeMode) {
+                            val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                             CarVoiceStateBus.update { it.copy(rmsLevel = level) }
                         }
                     }
@@ -362,24 +373,20 @@ class HelloMLVoiceService : Service() {
                         lastPartialText = best
                         if (!awakeMode && !wakeTriggeredFromPartial) {
                             val wake = CarPreferences.wakePhrase.value
+                            val bare = CarPreferences.allowBareHello.value
                             val afterWake = candidates.firstNotNullOfOrNull {
-                                CarVoiceCommandParser.stripWakePhrase(it, wake)
+                                CarVoiceCommandParser.stripWakePhrase(it, wake, bare)
                             }
                             if (afterWake != null) {
                                 wakeTriggeredFromPartial = true
                                 CarVoiceStateBus.update { it.copy(lastHeard = best) }
                                 if (afterWake.isEmpty()) {
-                                    // Woke up cleanly! Switch to active command listening with ducking.
+                                    // Clean wake word! Only duck AFTER full confirmed wake.
                                     enterAwakeMode(speakPrompt = false)
                                 } else {
-                                    // Wait briefly for final utterance so "Hello ML muthumani song" isn't clipped!
                                     CarVoiceStateBus.update {
-                                        it.copy(
-                                            awakeListening = true,
-                                            statusText = "Heard: \"$afterWake\"…",
-                                        )
+                                        it.copy(awakeListening = true, statusText = "Heard: \"$afterWake\"…")
                                     }
-                                    if (CarPreferences.duckForVoice.value) requestDuckFocus()
                                 }
                             }
                         }
@@ -392,7 +399,7 @@ class HelloMLVoiceService : Service() {
                         val best = candidates.firstOrNull()?.trim().orEmpty().ifBlank { lastPartialText }
                         if (best.isEmpty()) {
                             if (awakeMode && System.currentTimeMillis() > awakeDeadlineMs) exitAwakeMode()
-                            scheduleRestart(250L)
+                            scheduleRestart(1_500L)
                             return
                         }
                         handleTranscript(candidates.ifEmpty { listOf(best) })
@@ -410,11 +417,12 @@ class HelloMLVoiceService : Service() {
                         val waitMs = when (error) {
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                                 pausedByUser = true
+                                CarAudioFocusBridge.voiceStandbyActive = false
                                 CarVoiceStateBus.update {
                                     it.copy(
                                         pausedByUser = true,
                                         awakeListening = false,
-                                        statusText = "Allow microphone permission for Hello ML",
+                                        statusText = "Allow mic permission to use voice",
                                     )
                                 }
                                 return
@@ -422,14 +430,14 @@ class HelloMLVoiceService : Service() {
                             SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
                             SpeechRecognizer.ERROR_AUDIO -> {
                                 consecutiveErrors++
-                                (800L * consecutiveErrors.coerceAtMost(4))
+                                (1_600L * consecutiveErrors.coerceAtMost(4))
                             }
                             SpeechRecognizer.ERROR_NETWORK,
                             SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
                                 consecutiveErrors++
-                                1_200L
+                                2_200L
                             }
-                            else -> 320L
+                            else -> 1_500L
                         }
                         if (awakeMode && System.currentTimeMillis() > awakeDeadlineMs) {
                             exitAwakeMode()
@@ -453,26 +461,28 @@ class HelloMLVoiceService : Service() {
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
                 if (!awakeMode) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4_000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_800L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2_000L)
                 } else {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3_500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_400L)
                 }
             }
             sr.startListening(intent)
         }.onFailure {
-            scheduleRestart(1_500L)
+            scheduleRestart(2_200L)
         }
     }
 
     private fun handleTranscript(candidates: List<String>) {
         val wake = CarPreferences.wakePhrase.value
+        val bare = CarPreferences.allowBareHello.value
         val primary = candidates.firstOrNull()?.trim().orEmpty()
 
-        // If in standby mode, require the wake phrase ("Hello ML" or custom phrase/aliases)
         val afterWake = candidates.firstNotNullOfOrNull {
-            CarVoiceCommandParser.stripWakePhrase(it, wake)
+            CarVoiceCommandParser.stripWakePhrase(it, wake, bare)
         }
         val commandText: String? = when {
             afterWake != null -> afterWake
@@ -481,12 +491,12 @@ class HelloMLVoiceService : Service() {
         }
 
         if (commandText == null) {
-            scheduleRestart(240L)
+            scheduleRestart(1_500L)
             return
         }
 
         CarVoiceStateBus.update { it.copy(lastHeard = primary) }
-        val command = CarVoiceCommandParser.parseCommand(commandText)
+        val command = CarVoiceCommandParser.parseCommand(commandText, CarPreferences.allowTeluguOnRequest.value)
         if (command is CarVoiceCommand.WakeOnly) {
             enterAwakeMode(speakPrompt = false)
             return
@@ -497,7 +507,11 @@ class HelloMLVoiceService : Service() {
     private fun executeCommand(command: CarVoiceCommand, rawHeard: String) {
         executing = true
         awakeMode = false
+        CarAudioFocusBridge.voiceAwakeCommand = false
+        // Release recognizer AND duck focus FIRST so PlaybackService starts at FULL volume immediately!
         stopRecognizer()
+        abandonDuckFocus()
+
         CarVoiceStateBus.update {
             it.copy(
                 busy = true,
@@ -508,6 +522,8 @@ class HelloMLVoiceService : Service() {
             )
         }
         serviceScope.launch {
+            // Brief settle window so Android finishes tearing down SpeechRecognizer audio focus
+            delay(180L)
             var reply = ""
             try {
                 when (command) {
@@ -521,7 +537,7 @@ class HelloMLVoiceService : Service() {
                     }
                     is CarVoiceCommand.VolumeSet -> {
                         val pct = setMusicVolumePercent(command.percent)
-                        reply = "Volume set to $pct%"
+                        reply = "Volume $pct%"
                     }
                     CarVoiceCommand.Mute -> {
                         val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -536,11 +552,19 @@ class HelloMLVoiceService : Service() {
                         reply = "Sound on"
                     }
                     CarVoiceCommand.Next -> {
-                        ensureController()?.seekToNextMediaItem()
+                        ensureController()?.let {
+                            it.seekToNextMediaItem()
+                            it.playWhenReady = true
+                            it.play()
+                        }
                         reply = "Next song"
                     }
                     CarVoiceCommand.Previous -> {
-                        ensureController()?.seekToPrevious()
+                        ensureController()?.let {
+                            it.seekToPrevious()
+                            it.playWhenReady = true
+                            it.play()
+                        }
                         reply = "Previous song"
                     }
                     CarVoiceCommand.Pause -> {
@@ -548,16 +572,19 @@ class HelloMLVoiceService : Service() {
                         reply = "Paused"
                     }
                     CarVoiceCommand.Resume -> {
-                        ensureController()?.play()
+                        ensureController()?.let {
+                            it.playWhenReady = true
+                            it.play()
+                        }
                         reply = "Playing"
                     }
                     CarVoiceCommand.DownloadCurrent -> {
                         val song = ensureController()?.currentMediaItem?.toSong()
                         if (song != null && song.localUri == null) {
                             Downloads.enqueue(this@HelloMLVoiceService, song, from = "Isai ML Car")
-                            reply = "Downloading ${song.title.take(28)}"
+                            reply = "Saving ${song.title.take(26)}"
                         } else if (song != null) {
-                            reply = "Already downloaded"
+                            reply = "Already saved offline"
                         } else {
                             reply = "No song playing"
                         }
@@ -566,27 +593,34 @@ class HelloMLVoiceService : Service() {
                         CarVoiceStateBus.emitNav(CarNavEvent.OPEN_DOWNLOADS)
                         reply = "Opening Downloads"
                     }
+                    CarVoiceCommand.OpenDevotional -> {
+                        CarVoiceStateBus.emitNav(CarNavEvent.OPEN_DEVOTIONAL)
+                        reply = "Opening Devotional"
+                    }
                     CarVoiceCommand.OpenMaps -> {
                         openGoogleMaps(this@HelloMLVoiceService)
                         CarVoiceStateBus.emitNav(CarNavEvent.OPEN_MAPS)
                         reply = "Opening Google Maps"
                     }
+                    CarVoiceCommand.OpenVideo -> {
+                        CarVoiceStateBus.emitNav(CarNavEvent.OPEN_VIDEO)
+                        reply = "Opening Video"
+                    }
+                    CarVoiceCommand.CloseVideo -> {
+                        CarVoiceStateBus.emitNav(CarNavEvent.CLOSE_VIDEO)
+                        reply = "Back to Audio"
+                    }
                     is CarVoiceCommand.PlaySong -> {
-                        reply = resolveAndAutoPlaySong(command.query)
+                        reply = resolveAndAutoPlaySong(command.query, command.allowTelugu)
                     }
                     CarVoiceCommand.WakeOnly -> Unit
                 }
             } finally {
                 executing = false
-                abandonDuckFocus()
                 playChime(ToneGenerator.TONE_PROP_ACK)
                 if (reply.isNotBlank()) {
                     CarVoiceStateBus.update {
-                        it.copy(
-                            busy = false,
-                            lastReply = reply,
-                            statusText = reply,
-                        )
+                        it.copy(busy = false, lastReply = reply, statusText = reply)
                     }
                     if (CarPreferences.ttsReply.value) {
                         speakShort(reply)
@@ -596,19 +630,18 @@ class HelloMLVoiceService : Service() {
                 }
                 mainHandler.postDelayed({
                     if (!destroyed && !pausedByUser && !awakeMode) {
-                        CarVoiceStateBus.update {
-                            it.copy(statusText = "Say \"${CarPreferences.wakePhrase.value}\" anytime")
-                        }
+                        CarVoiceStateBus.update { it.copy(statusText = wakeHint()) }
                     }
-                }, 3_200L)
-                scheduleRestart(950L)
+                }, 3_400L)
+                // Give the newly started song 2s clean runway before resuming calm standby mic!
+                scheduleRestart(2_000L)
             }
         }
     }
 
-    private suspend fun resolveAndAutoPlaySong(query: String): String {
+    private suspend fun resolveAndAutoPlaySong(query: String, allowTelugu: Boolean): String {
         val ctrl = ensureController() ?: return "Player starting — try again"
-        // 1. Always search My Downloads + head-unit local files FIRST (zero buffer + works offline!)
+        // 1. Check My Downloads + head-unit local files FIRST (zero buffer + works offline!)
         val offlineLibrary = withContext(Dispatchers.IO) {
             val dl = runCatching { LocalMediaRepository.getDownloadedSongs(this@HelloMLVoiceService) }.getOrDefault(emptyList())
             val local = runCatching { LocalMediaRepository.getLocalMusic(this@HelloMLVoiceService) }.getOrDefault(emptyList())
@@ -623,40 +656,50 @@ class HelloMLVoiceService : Service() {
                     (it.localUri ?: it.videoId) == (offlineMatch.localUri ?: offlineMatch.videoId)
                 }.coerceAtLeast(0)
                 ctrl.playSongs(offlineLibrary, startIdx)
+                // Explicit guaranteed auto-play!
+                ctrl.playWhenReady = true
+                ctrl.prepare()
+                ctrl.play()
                 CarVoiceStateBus.emitLibraryRefresh()
-                return "Playing offline: ${offlineMatch.title.take(30)}"
+                return "Playing offline: ${offlineMatch.title.take(28)}"
             }
             return "Offline — \"$query\" not in Downloads"
         }
 
-        // 2. Online strictly-Tamil YouTube Music search -> AUTO-PLAY #1 best match immediately!
-        val tamilQuery = CarTamilCatalog.tamilifyQuery(query)
-        val page = YtMusicRepository.searchPage(tamilQuery, SearchFilter.SONGS, anonymous = true).getOrNull()
-        val rawSongs = page?.rows.orEmpty().mapNotNull { row ->
-            when (row) {
-                is SearchResult.TopTrack -> row.song
-                is SearchResult.Track -> row.song
-                is SearchResult.Browse -> null
-            }
-        }
-        var filtered = CarTamilCatalog.filterTamilOnly(rawSongs)
-        if (filtered.isEmpty()) {
-            val allPage = YtMusicRepository.searchPage(tamilQuery, SearchFilter.ALL, anonymous = true).getOrNull()
-            val allSongs = allPage?.rows.orEmpty().mapNotNull { row ->
+        // 2. Online strictly-Tamil (or explicit Telugu) YouTube Music search -> GUARANTEED AUTO-PLAY!
+        val localizedQuery = CarTamilCatalog.localizeQuery(query, allowTelugu)
+        val filtered = withContext(Dispatchers.IO) {
+            val p1 = YtMusicRepository.searchPage(localizedQuery, SearchFilter.SONGS, anonymous = true).getOrNull()
+            val r1 = p1?.rows.orEmpty().mapNotNull { row ->
                 when (row) {
                     is SearchResult.TopTrack -> row.song
                     is SearchResult.Track -> row.song
                     is SearchResult.Browse -> null
                 }
             }
-            filtered = CarTamilCatalog.filterTamilOnly(allSongs)
+            val f1 = CarTamilCatalog.filterAllowed(r1, allowTelugu)
+            if (f1.isNotEmpty()) return@withContext f1
+            val p2 = YtMusicRepository.searchPage(localizedQuery, SearchFilter.ALL, anonymous = true).getOrNull()
+            val r2 = p2?.rows.orEmpty().mapNotNull { row ->
+                when (row) {
+                    is SearchResult.TopTrack -> row.song
+                    is SearchResult.Track -> row.song
+                    is SearchResult.Browse -> null
+                }
+            }
+            CarTamilCatalog.filterAllowed(r2, allowTelugu)
         }
         if (filtered.isEmpty()) {
-            return "No Tamil song found for \"$query\""
+            return if (allowTelugu) "No Tamil/Telugu match for \"$query\"" else "No Tamil song found for \"$query\""
         }
         val queue = filtered.take(20)
         ctrl.playSongs(queue, 0)
-        return "Playing ${queue.first().title.take(30)}"
+        // Explicit guaranteed auto-play so Dad NEVER has to tap Play manually!
+        ctrl.playWhenReady = true
+        ctrl.prepare()
+        ctrl.play()
+        // Close video overlay if needed? Leave user's video mode choice intact.
+        return "Playing ${queue.first().title.take(28)}"
     }
 
     private fun adjustMusicVolume(deltaPercent: Int): Int {
@@ -698,12 +741,12 @@ class HelloMLVoiceService : Service() {
     }
 
     private fun playChime(tone: Int) {
-        runCatching { toneGen?.startTone(tone, 110) }
+        runCatching { toneGen?.startTone(tone, 95) }
     }
 
     private fun speakShort(text: String) {
         if (!ttsReady) return
-        speakingUntilMs = System.currentTimeMillis() + (900L + text.length * 45L).coerceAtMost(3_200L)
+        speakingUntilMs = System.currentTimeMillis() + (900L + text.length * 42L).coerceAtMost(3_000L)
         runCatching {
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "isaiml_car_${System.currentTimeMillis()}")
         }
@@ -743,7 +786,7 @@ class HelloMLVoiceService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_logo)
-            .setContentTitle("Isai ML Car Voice")
+            .setContentTitle("LM Royal Home · Car Voice")
             .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
@@ -759,7 +802,7 @@ class HelloMLVoiceService : Service() {
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             val ch = NotificationChannel(
                 CHANNEL_ID,
-                "Hello ML Car Voice Control",
+                "LM Car Hands-Free Voice",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
                 description = "Hands-free Tamil voice commands while driving"
@@ -771,6 +814,8 @@ class HelloMLVoiceService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        CarAudioFocusBridge.voiceStandbyActive = false
+        CarAudioFocusBridge.voiceAwakeCommand = false
         mainHandler.removeCallbacksAndMessages(null)
         stopRecognizer()
         abandonDuckFocus()
@@ -789,8 +834,7 @@ class HelloMLVoiceService : Service() {
         private const val NOTIF_ID = 4109
         const val ACTION_START = "com.music.bitchord.car.START_VOICE"
         const val ACTION_STOP = "com.music.bitchord.car.STOP_VOICE"
-        const val ACTION_PAUSE_TOGGLE = "com.music.bitchord.car.PAUSE_TOGGLE"
-        const val ACTION_TOGGLE_PAUSE = ACTION_PAUSE_TOGGLE
+        const val ACTION_TOGGLE_PAUSE = "com.music.bitchord.car.PAUSE_TOGGLE"
         const val ACTION_RESUME = "com.music.bitchord.car.RESUME_VOICE"
         const val ACTION_TRIGGER_AWAKE = "com.music.bitchord.car.TRIGGER_AWAKE"
 

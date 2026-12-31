@@ -1,6 +1,7 @@
 package com.music.bitchord.data
 
 import com.music.bitchord.BuildConfig
+import com.music.bitchord.data.CarAudioFocusBridge
 import com.music.bitchord.data.model.Song
 import java.util.Locale
 
@@ -155,7 +156,12 @@ object IsaiMLSmartRadio {
     ): List<Song> {
         val seedText = "${seedSong.title} ${seedSong.artist} ${seedSong.albumName.orEmpty()} ${seedSong.playbackSource.orEmpty()}"
         val detected = detectLanguage(seedText)
-        val targetLang = if (detected == MusicLang.UNKNOWN && BuildConfig.IS_CAR_EDITION) MusicLang.TAMIL else detected
+        val targetLang = when {
+            detected == MusicLang.TAMIL -> MusicLang.TAMIL
+            detected == MusicLang.TELUGU && BuildConfig.IS_CAR_EDITION -> MusicLang.TELUGU
+            BuildConfig.IS_CAR_EDITION -> MusicLang.TAMIL // Car Edition: strictly Tamil (or explicit Telugu) — zero Hindi/English!
+            else -> detected
+        }
         val targetEra = detectEra(seedText)
         if (targetLang == MusicLang.UNKNOWN) return candidates
 
@@ -186,7 +192,12 @@ object IsaiMLSmartRadio {
     fun fallbackRadioQueries(seedSong: Song): List<String> {
         val text = "${seedSong.title} ${seedSong.artist} ${seedSong.albumName.orEmpty()} ${seedSong.playbackSource.orEmpty()}"
         val detected = detectLanguage(text)
-        val lang = if (detected == MusicLang.UNKNOWN && BuildConfig.IS_CAR_EDITION) MusicLang.TAMIL else detected
+        val lang = when {
+            detected == MusicLang.TAMIL -> MusicLang.TAMIL
+            detected == MusicLang.TELUGU && BuildConfig.IS_CAR_EDITION -> MusicLang.TELUGU
+            BuildConfig.IS_CAR_EDITION -> MusicLang.TAMIL
+            else -> detected
+        }
         val era = detectEra(text)
         val primaryArtist = seedSong.artist.split(",", "&", "·", "•").firstOrNull()?.trim().orEmpty()
         val langName = if (lang != MusicLang.UNKNOWN) lang.label else ""

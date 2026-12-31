@@ -14,15 +14,19 @@ import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -34,6 +38,7 @@ import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.download.Downloads
+import com.music.bitchord.playback.EqualizerPreset
 import com.music.bitchord.playback.playSongs
 import com.music.bitchord.playback.rememberMediaController
 import com.music.bitchord.playback.rememberPlayerState
@@ -46,13 +51,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Dedicated Landscape Car Head-Unit Activity for Isai ML Car Edition.
- * Optimized for myTVS Smart Track Edition AP-92 (4GB RAM / 64GB ROM, 2.5D Gorilla Glass).
+ * LM Royal Home — Isai ML Car Edition (myTVS Smart Track AP-92, 4GB/64GB).
  *
- * - Offline at cold launch -> lands straight in My Downloads.
- * - Online at cold launch  -> lands on Tamil 80s / 90s / 2000s Classics Home.
- * - Reuses PlaybackService (Media3 ExoPlayer) for crystal-clear audio, Steering Wheel
- *   Controls (SWC), and automatic Google Maps turn-by-turn audio ducking.
+ * - Animated "LM Royal Home" splash screen (zero login screen!).
+ * - Offline at cold launch -> Saved Songs directly.
+ * - Online at cold launch  -> Tamil 80s / 90s / 2000s Home + golden Devotional tab!
+ * - Swipeable art, 1-tap Download + Bulk Save All, Full-Screen HD Video mode,
+ *   authentic Google Maps pin launcher, Studio EQ presets, Anti-Stutter Voice Guard.
  */
 class CarMainActivity : AppCompatActivity() {
 
@@ -69,12 +74,19 @@ class CarMainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyCarEqPreset(name: String) {
+        val preset = runCatching { EqualizerPreset.valueOf(name) }.getOrDefault(EqualizerPreset.BASS_BOOST)
+        AppSettings.setEqualizerEnabled(preset != EqualizerPreset.FLAT)
+        AppSettings.setEqualizerPreset(preset)
+        AppSettings.setLoudnessNormalization(true)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CarPreferences.init(this)
         AppSettings.setAutoplay(true)
+        applyCarEqPreset(CarPreferences.eqPreset.value)
 
-        // Keep screen smoothly awake while Car Dashboard is open in front of Dad!
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBarsTemporarily()
@@ -91,11 +103,20 @@ class CarMainActivity : AppCompatActivity() {
             val voiceStatus by CarVoiceStateBus.status.collectAsState()
 
             val wakePhrase by CarPreferences.wakePhrase.collectAsState()
+            val allowBareHello by CarPreferences.allowBareHello.collectAsState()
             val alwaysListen by CarPreferences.alwaysListen.collectAsState()
             val ttsReply by CarPreferences.ttsReply.collectAsState()
             val autoOffline by CarPreferences.autoOfflineDownloads.collectAsState()
             val duckForVoice by CarPreferences.duckForVoice.collectAsState()
+            val allowTelugu by CarPreferences.allowTeluguOnRequest.collectAsState()
             val leftStripPadDp by CarPreferences.leftStripPadDp.collectAsState()
+            val nightDimmer by CarPreferences.nightDimmer.collectAsState()
+            val eqPreset by CarPreferences.eqPreset.collectAsState()
+            val themeStyle by CarPreferences.themeStyle.collectAsState()
+
+            var showSplash by remember { mutableStateOf(true) }
+            var videoOpen by remember { mutableStateOf(false) }
+            var videoStartSeconds by remember { mutableIntStateOf(0) }
 
             var hasMicPermission by remember {
                 mutableStateOf(HelloMLVoiceService.hasMicPermission(this@CarMainActivity))
@@ -104,17 +125,17 @@ class CarMainActivity : AppCompatActivity() {
                 mutableStateOf(HelloMLVoiceService.isOnlineNow(this@CarMainActivity))
             }
 
-            // Smart launch routing: Offline -> My Downloads directly! Online -> Tamil Home!
             var activeTab by remember {
-                mutableStateOf(
-                    if (!isOnline && autoOffline) CarTab.DOWNLOADS else CarTab.HOME,
-                )
+                mutableStateOf(if (!isOnline && autoOffline) CarTab.DOWNLOADS else CarTab.HOME)
             }
 
             val shelves = remember { mutableStateMapOf<String, List<Song>>() }
             var shelvesLoading by remember { mutableStateOf(false) }
-            var downloads by remember { mutableStateOf<List<Song>>(emptyList()) }
 
+            val devotionalShelves = remember { mutableStateMapOf<String, List<Song>>() }
+            var devotionalLoading by remember { mutableStateOf(false) }
+
+            var downloads by remember { mutableStateOf<List<Song>>(emptyList()) }
             var searchQuery by remember { mutableStateOf("") }
             var searchResults by remember { mutableStateOf<List<Song>>(emptyList()) }
             var searchLoading by remember { mutableStateOf(false) }
@@ -131,12 +152,16 @@ class CarMainActivity : AppCompatActivity() {
                 }
             }
 
-            fun loadTamilShelves() {
+            fun loadSpecs(
+                specs: List<CarShelfSpec>,
+                target: MutableMap<String, List<Song>>,
+                setLoading: (Boolean) -> Unit,
+            ) {
                 if (!HelloMLVoiceService.isOnlineNow(this@CarMainActivity)) return
                 scope.launch {
-                    shelvesLoading = true
+                    setLoading(true)
                     coroutineScope {
-                        CarTamilCatalog.SHELVES.map { spec ->
+                        specs.map { spec ->
                             async(Dispatchers.IO) {
                                 val page = YtMusicRepository.searchPage(
                                     spec.query,
@@ -153,12 +178,15 @@ class CarMainActivity : AppCompatActivity() {
                                 spec.id to CarTamilCatalog.filterTamilOnly(raw).take(16)
                             }
                         }.awaitAll().forEach { (id, songs) ->
-                            if (songs.isNotEmpty()) shelves[id] = songs
+                            if (songs.isNotEmpty()) target[id] = songs
                         }
                     }
-                    shelvesLoading = false
+                    setLoading(false)
                 }
             }
+
+            fun loadHome() = loadSpecs(CarTamilCatalog.SHELVES, shelves) { shelvesLoading = it }
+            fun loadDevotional() = loadSpecs(CarTamilCatalog.DEVOTIONAL_SHELVES, devotionalShelves) { devotionalLoading = it }
 
             fun runSearch(query: String) {
                 val clean = query.trim()
@@ -170,14 +198,14 @@ class CarMainActivity : AppCompatActivity() {
                             it.title.contains(clean, ignoreCase = true) ||
                                 it.artist.contains(clean, ignoreCase = true)
                         }
-                        val fuzzy = if (match.isEmpty()) {
+                        searchResults = if (match.isEmpty()) {
                             listOfNotNull(CarTamilCatalog.findBestOfflineMatch(clean, downloads))
                         } else match
-                        searchResults = fuzzy
                     } else {
-                        val tamilQuery = CarTamilCatalog.tamilifyQuery(clean)
+                        val wantsTelugu = allowTelugu && CarTamilCatalog.isExplicitlyTelugu(clean)
+                        val localized = CarTamilCatalog.localizeQuery(clean, wantsTelugu)
                         val rows = withContext(Dispatchers.IO) {
-                            val page = YtMusicRepository.searchPage(tamilQuery, SearchFilter.SONGS, anonymous = true)
+                            val page = YtMusicRepository.searchPage(localized, SearchFilter.SONGS, anonymous = true)
                                 .getOrNull()
                             val extracted = page?.rows.orEmpty().mapNotNull { row ->
                                 when (row) {
@@ -186,7 +214,7 @@ class CarMainActivity : AppCompatActivity() {
                                     is SearchResult.Browse -> null
                                 }
                             }
-                            CarTamilCatalog.filterTamilOnly(extracted).take(25)
+                            CarTamilCatalog.filterAllowed(extracted, wantsTelugu).take(25)
                         }
                         searchResults = rows
                     }
@@ -194,33 +222,48 @@ class CarMainActivity : AppCompatActivity() {
                 }
             }
 
-            // Live Network Watcher for seamless Online <-> Offline transitions mid-drive
+            fun openVideoMode() {
+                if (playerState.song == null) return
+                videoStartSeconds = (playerState.position.positionMs / 1000L).toInt().coerceAtLeast(0)
+                controller?.pause()
+                videoOpen = true
+            }
+
+            fun closeVideoMode(resumeAudio: Boolean = true) {
+                videoOpen = false
+                if (resumeAudio) {
+                    controller?.let {
+                        it.playWhenReady = true
+                        it.play()
+                    }
+                }
+            }
+
+            // Network watcher
             DisposableEffect(Unit) {
                 val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
                 val callback = object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
                         runOnUiThread {
-                            val nowOnline = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
+                            val now = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
                             val wasOffline = !isOnline
-                            isOnline = nowOnline
-                            if (wasOffline && nowOnline && shelves.isEmpty()) {
-                                loadTamilShelves()
+                            isOnline = now
+                            if (wasOffline && now) {
+                                if (shelves.isEmpty()) loadHome()
+                                if (devotionalShelves.isEmpty()) loadDevotional()
                             }
                         }
                     }
 
                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                         runOnUiThread {
-                            val nowOnline = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                            isOnline = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                            isOnline = nowOnline
                         }
                     }
 
                     override fun onLost(network: Network) {
-                        runOnUiThread {
-                            isOnline = HelloMLVoiceService.isOnlineNow(this@CarMainActivity)
-                        }
+                        runOnUiThread { isOnline = HelloMLVoiceService.isOnlineNow(this@CarMainActivity) }
                     }
                 }
                 val req = NetworkRequest.Builder()
@@ -230,15 +273,22 @@ class CarMainActivity : AppCompatActivity() {
                 onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
             }
 
-            // Handle voice navigation events & library refreshes
             LaunchedEffect(Unit) {
                 CarVoiceStateBus.navEvents.collect { ev ->
                     when (ev) {
                         CarNavEvent.OPEN_DOWNLOADS -> {
+                            videoOpen = false
                             activeTab = CarTab.DOWNLOADS
                             loadDownloads()
                         }
-                        CarNavEvent.OPEN_MAPS -> Unit
+                        CarNavEvent.OPEN_DEVOTIONAL -> {
+                            videoOpen = false
+                            activeTab = CarTab.DEVOTIONAL
+                            if (isOnline && devotionalShelves.isEmpty()) loadDevotional()
+                        }
+                        CarNavEvent.OPEN_MAPS -> videoOpen = false
+                        CarNavEvent.OPEN_VIDEO -> openVideoMode()
+                        CarNavEvent.CLOSE_VIDEO -> closeVideoMode(resumeAudio = true)
                     }
                 }
             }
@@ -247,117 +297,194 @@ class CarMainActivity : AppCompatActivity() {
                 CarVoiceStateBus.libraryRefresh.collect { loadDownloads() }
             }
 
-            // Initial load
             LaunchedEffect(Unit) {
                 loadDownloads()
-                if (isOnline) loadTamilShelves()
+                if (isOnline) {
+                    loadHome()
+                    loadDevotional()
+                }
                 if (hasMicPermission && alwaysListen) {
                     HelloMLVoiceService.start(this@CarMainActivity)
                 }
             }
 
-            // Also handle "Play <song>" from Android / head unit voice intent
             LaunchedEffect(intent, controller) {
-                val query = intent?.getStringExtra(android.app.SearchManager.QUERY)?.trim().orEmpty()
-                if (query.isNotEmpty() && controller != null) {
-                    searchQuery = query
-                    runSearch(query)
+                val q = intent?.getStringExtra(android.app.SearchManager.QUERY)?.trim().orEmpty()
+                if (q.isNotEmpty() && controller != null) {
+                    searchQuery = q
+                    runSearch(q)
                 }
             }
 
             BitChordTheme(darkTheme = true) {
-                CarDashboardScreen(
-                    activeTab = activeTab,
-                    onSelectTab = { tab ->
-                        activeTab = tab
-                        if (tab == CarTab.DOWNLOADS) loadDownloads()
-                        if (tab == CarTab.HOME && isOnline && shelves.isEmpty()) loadTamilShelves()
-                    },
-                    isOnline = isOnline,
-                    playerState = playerState,
-                    voiceStatus = voiceStatus,
-                    shelves = shelves,
-                    shelvesLoading = shelvesLoading,
-                    downloads = downloads,
-                    savedIds = savedMap.keys,
-                    activeDownloads = activeDownloads,
-                    searchQuery = searchQuery,
-                    searchResults = searchResults,
-                    searchLoading = searchLoading,
-                    onSearchQueryChange = { searchQuery = it },
-                    onRunSearch = ::runSearch,
-                    onRefreshHome = ::loadTamilShelves,
-                    onRefreshDownloads = ::loadDownloads,
-                    onPlayFromList = { list, index ->
-                        val c = controller ?: return@CarDashboardScreen
-                        scope.launch {
-                            c.playSongs(list, index)
-                        }
-                    },
-                    onTogglePlayPause = {
-                        val c = controller ?: return@CarDashboardScreen
-                        if (c.isPlaying) c.pause() else c.play()
-                    },
-                    onNext = { controller?.seekToNextMediaItem() },
-                    onPrevious = { controller?.seekToPrevious() },
-                    onSeekTo = { ms -> controller?.seekTo(ms) },
-                    onDownloadSong = { song ->
-                        if (song.localUri != null || song.videoId in savedMap) {
-                            Toast.makeText(this@CarMainActivity, "Already saved offline!", Toast.LENGTH_SHORT).show()
-                        } else if (!isOnline) {
-                            Toast.makeText(this@CarMainActivity, "Connect Wi-Fi or hotspot to download.", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Downloads.enqueue(this@CarMainActivity, song, from = "Isai ML Car")
-                            Toast.makeText(this@CarMainActivity, "Downloading \"${song.title.take(26)}\"", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onDeleteDownload = { song ->
-                        scope.launch {
-                            Downloads.delete(this@CarMainActivity, song.videoId)
-                            loadDownloads()
-                        }
-                    },
-                    onOpenMaps = {
-                        val opened = HelloMLVoiceService.openGoogleMaps(this@CarMainActivity)
-                        if (!opened) {
-                            Toast.makeText(this@CarMainActivity, "Google Maps not found on this head unit.", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(this@CarMainActivity, "Music stays playing · Say \"$wakePhrase\" anytime!", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onRequestMicAndStartVoice = {
-                        permissionCallback = { granted ->
-                            hasMicPermission = granted
-                            if (granted) {
-                                HelloMLVoiceService.start(this@CarMainActivity)
+                Box(Modifier.fillMaxSize()) {
+                    CarDashboardScreen(
+                        activeTab = activeTab,
+                        onSelectTab = { tab ->
+                            activeTab = tab
+                            if (tab == CarTab.DOWNLOADS) loadDownloads()
+                            if (tab == CarTab.HOME && isOnline && shelves.isEmpty()) loadHome()
+                            if (tab == CarTab.DEVOTIONAL && isOnline && devotionalShelves.isEmpty()) loadDevotional()
+                        },
+                        isOnline = isOnline,
+                        playerState = playerState,
+                        voiceStatus = voiceStatus,
+                        shelves = shelves,
+                        shelvesLoading = shelvesLoading,
+                        devotionalShelves = devotionalShelves,
+                        devotionalLoading = devotionalLoading,
+                        downloads = downloads,
+                        savedIds = savedMap.keys,
+                        activeDownloads = activeDownloads,
+                        searchQuery = searchQuery,
+                        searchResults = searchResults,
+                        searchLoading = searchLoading,
+                        onSearchQueryChange = { searchQuery = it },
+                        onRunSearch = ::runSearch,
+                        onRefreshHome = ::loadHome,
+                        onRefreshDevotional = ::loadDevotional,
+                        onRefreshDownloads = ::loadDownloads,
+                        onPlayFromList = { list, index ->
+                            val c = controller ?: return@CarDashboardScreen
+                            scope.launch {
+                                c.playSongs(list, index)
+                                c.playWhenReady = true
+                                c.prepare()
+                                c.play()
                             }
-                        }
-                        requestCarPermissionsIfNeeded(forcePrompt = true)
-                    },
-                    onTriggerVoiceNow = {
-                        HelloMLVoiceService.triggerAwake(this@CarMainActivity)
-                    },
-                    onToggleVoicePause = {
-                        HelloMLVoiceService.togglePause(this@CarMainActivity)
-                    },
-                    hasMicPermission = hasMicPermission,
-                    wakePhrase = wakePhrase,
-                    alwaysListen = alwaysListen,
-                    ttsReply = ttsReply,
-                    autoOffline = autoOffline,
-                    duckForVoice = duckForVoice,
-                    leftStripPadDp = leftStripPadDp,
-                    onSaveWakePhrase = { CarPreferences.setWakePhrase(this@CarMainActivity, it) },
-                    onToggleAlwaysListen = { enabled ->
-                        CarPreferences.setAlwaysListen(this@CarMainActivity, enabled)
-                        if (enabled) HelloMLVoiceService.start(this@CarMainActivity)
-                        else HelloMLVoiceService.stop(this@CarMainActivity)
-                    },
-                    onToggleTtsReply = { CarPreferences.setTtsReply(this@CarMainActivity, it) },
-                    onToggleAutoOffline = { CarPreferences.setAutoOfflineDownloads(this@CarMainActivity, it) },
-                    onToggleDuckForVoice = { CarPreferences.setDuckForVoice(this@CarMainActivity, it) },
-                    onChangeLeftStripPad = { CarPreferences.setLeftStripPadDp(this@CarMainActivity, it) },
-                )
+                        },
+                        onTogglePlayPause = {
+                            val c = controller ?: return@CarDashboardScreen
+                            if (c.isPlaying) c.pause() else {
+                                c.playWhenReady = true
+                                c.play()
+                            }
+                        },
+                        onNext = {
+                            controller?.let {
+                                it.seekToNextMediaItem()
+                                it.playWhenReady = true
+                                it.play()
+                            }
+                        },
+                        onPrevious = {
+                            controller?.let {
+                                it.seekToPrevious()
+                                it.playWhenReady = true
+                                it.play()
+                            }
+                        },
+                        onSeekTo = { ms -> controller?.seekTo(ms) },
+                        onDownloadSong = { song ->
+                            if (song.localUri != null || song.videoId in savedMap) {
+                                Toast.makeText(this@CarMainActivity, "Already saved offline!", Toast.LENGTH_SHORT).show()
+                            } else if (!isOnline) {
+                                Toast.makeText(this@CarMainActivity, "Connect Wi-Fi or hotspot to download.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Downloads.enqueue(this@CarMainActivity, song, from = "LM Royal Home")
+                                Toast.makeText(this@CarMainActivity, "Saving \"${song.title.take(24)}\"", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onDownloadBulk = { list, label ->
+                            if (!isOnline) {
+                                Toast.makeText(this@CarMainActivity, "Connect internet to bulk save.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                val toQueue = list.filter { it.localUri == null && it.videoId !in savedMap }
+                                if (toQueue.isEmpty()) {
+                                    Toast.makeText(this@CarMainActivity, "All songs in $label are already saved!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    toQueue.forEach { Downloads.enqueue(this@CarMainActivity, it, from = label) }
+                                    Toast.makeText(this@CarMainActivity, "Saving ${toQueue.size} songs from $label…", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onDeleteDownload = { song ->
+                            scope.launch {
+                                Downloads.delete(this@CarMainActivity, song.videoId)
+                                loadDownloads()
+                            }
+                        },
+                        onOpenVideo = ::openVideoMode,
+                        onOpenMaps = {
+                            val opened = HelloMLVoiceService.openGoogleMaps(this@CarMainActivity)
+                            if (!opened) {
+                                Toast.makeText(this@CarMainActivity, "Google Maps not found on this device.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(this@CarMainActivity, "Music stays playing · Say \"$wakePhrase\" anytime!", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onRequestMicAndStartVoice = {
+                            permissionCallback = { granted ->
+                                hasMicPermission = granted
+                                if (granted) HelloMLVoiceService.start(this@CarMainActivity)
+                            }
+                            requestCarPermissionsIfNeeded(forcePrompt = true)
+                        },
+                        onTriggerVoiceNow = { HelloMLVoiceService.triggerAwake(this@CarMainActivity) },
+                        onToggleVoicePause = { HelloMLVoiceService.togglePause(this@CarMainActivity) },
+                        hasMicPermission = hasMicPermission,
+                        wakePhrase = wakePhrase,
+                        allowBareHello = allowBareHello,
+                        alwaysListen = alwaysListen,
+                        ttsReply = ttsReply,
+                        autoOffline = autoOffline,
+                        duckForVoice = duckForVoice,
+                        allowTelugu = allowTelugu,
+                        leftStripPadDp = leftStripPadDp,
+                        nightDimmer = nightDimmer,
+                        eqPreset = eqPreset,
+                        themeStyle = themeStyle,
+                        onSaveWakePhrase = { CarPreferences.setWakePhrase(this@CarMainActivity, it) },
+                        onToggleAllowBareHello = { CarPreferences.setAllowBareHello(this@CarMainActivity, it) },
+                        onToggleAlwaysListen = { enabled ->
+                            CarPreferences.setAlwaysListen(this@CarMainActivity, enabled)
+                            if (enabled) HelloMLVoiceService.start(this@CarMainActivity)
+                            else HelloMLVoiceService.stop(this@CarMainActivity)
+                        },
+                        onToggleTtsReply = { CarPreferences.setTtsReply(this@CarMainActivity, it) },
+                        onToggleAutoOffline = { CarPreferences.setAutoOfflineDownloads(this@CarMainActivity, it) },
+                        onToggleDuckForVoice = { CarPreferences.setDuckForVoice(this@CarMainActivity, it) },
+                        onToggleAllowTelugu = { CarPreferences.setAllowTeluguOnRequest(this@CarMainActivity, it) },
+                        onChangeLeftStripPad = { CarPreferences.setLeftStripPadDp(this@CarMainActivity, it) },
+                        onChangeNightDimmer = { CarPreferences.setNightDimmer(this@CarMainActivity, it) },
+                        onChangeEqPreset = { preset ->
+                            CarPreferences.setEqPreset(this@CarMainActivity, preset)
+                            applyCarEqPreset(preset)
+                        },
+                        onChangeThemeStyle = { CarPreferences.setThemeStyle(this@CarMainActivity, it) },
+                    )
+
+                    // Full-Screen HD Video Song Overlay (keeps audio Downloads compact!)
+                    CarVideoPlayerOverlay(
+                        visible = videoOpen,
+                        song = playerState.song,
+                        startPositionSeconds = videoStartSeconds,
+                        onClose = { closeVideoMode(resumeAudio = true) },
+                        onPrevious = {
+                            controller?.let {
+                                it.seekToPrevious()
+                                it.pause()
+                                videoStartSeconds = 0
+                            }
+                        },
+                        onNext = {
+                            controller?.let {
+                                it.seekToNextMediaItem()
+                                it.pause()
+                                videoStartSeconds = 0
+                            }
+                        },
+                        onMicTap = {
+                            if (hasMicPermission) HelloMLVoiceService.triggerAwake(this@CarMainActivity)
+                        },
+                    )
+
+                    // Animated Cold-Launch "LM Royal Home" Splash (zero login!)
+                    CarSplashOverlay(
+                        visible = showSplash,
+                        onFinished = { showSplash = false },
+                    )
+                }
             }
         }
     }

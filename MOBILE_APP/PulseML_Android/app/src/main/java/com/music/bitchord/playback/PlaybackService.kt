@@ -15,6 +15,8 @@ import android.widget.Toast
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
+import com.music.bitchord.BuildConfig
+import com.music.bitchord.data.CarAudioFocusBridge
 import com.music.bitchord.data.TelemetryProvenance
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -788,6 +790,67 @@ class PlaybackService : MediaLibraryService() {
      * track.
      */
     private var spare: ExoPlayer? = null
+
+    private var carFocusRequest: android.media.AudioFocusRequest? = null
+    private var pausedByCarCall: Boolean = false
+    private val carFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (!BuildConfig.IS_CAR_EDITION) return@OnAudioFocusChangeListener
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Google Maps turn-by-turn announcements -> crisp 18% ducking!
+                player?.volume = 0.18f
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                player?.volume = 1.0f
+                if (pausedByCarCall) {
+                    pausedByCarCall = false
+                    player?.playWhenReady = true
+                    player?.play()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val mode = audioManager?.mode ?: AudioManager.MODE_NORMAL
+                val isPhoneCall = mode == AudioManager.MODE_RINGTONE ||
+                    mode == AudioManager.MODE_IN_CALL ||
+                    mode == AudioManager.MODE_IN_COMMUNICATION
+                if (isPhoneCall) {
+                    if (player?.isPlaying == true) {
+                        pausedByCarCall = true
+                        player?.pause()
+                    }
+                } else {
+                    // Standby SpeechRecognizer ticks must NEVER stutter/pause music!
+                    player?.volume = if (CarAudioFocusBridge.voiceAwakeCommand) 0.32f else 1.0f
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                val recentVoice = CarAudioFocusBridge.voiceStandbyActive &&
+                    (System.currentTimeMillis() - CarAudioFocusBridge.lastVoiceStartMs) < 3_500L
+                if (!recentVoice && !CarAudioFocusBridge.manualVideoActive) {
+                    player?.pause()
+                }
+            }
+        }
+    }
+
+    private fun ensureCarAudioFocus() {
+        if (!BuildConfig.IS_CAR_EDITION) return
+        val am = audioManager ?: return
+        runCatching {
+            val req = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build(),
+                )
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener(carFocusListener, Handler(mainLooper))
+                .build()
+            carFocusRequest = req
+            am.requestAudioFocus(req)
+        }
+    }
 
     private var crossfade: CrossfadeController? = null
 
@@ -2334,6 +2397,7 @@ class PlaybackService : MediaLibraryService() {
             ?.filter(::isBluetoothAudioOutput)
             ?.mapTo(connectedBluetoothSinks) { it.id }
         audioManager?.registerAudioDeviceCallback(outputDeviceCallback, null)
+        ensureCarAudioFocus()
         applyOutputRoute()
 
         AppSettings.audioSessionId.value = exoPlayer.audioSessionId
@@ -4737,7 +4801,7 @@ class PlaybackService : MediaLibraryService() {
         .setRenderersFactory(silenceSkippingRenderers(spatial, equalizer, filter, loudness, karaoke))
         .setMediaSourceFactory(requireNotNull(mediaSourceFactory))
         .setLoadControl(farBufferingLoadControl())
-        .setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ ownsSession)
+        .setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ ownsSession && !BuildConfig.IS_CAR_EDITION)
         .setHandleAudioBecomingNoisy(ownsSession)
         // Keeps the CPU awake while this player is playing. Normal output gets
         // that from Android's audio server, but direct USB and AAudio exclusive
@@ -4815,7 +4879,7 @@ class PlaybackService : MediaLibraryService() {
      * the song you are listening to, which is whichever one the session is on.
      */
     private fun setSessionOwner(target: ExoPlayer, owns: Boolean) {
-        target.setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ owns)
+        target.setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ owns && !BuildConfig.IS_CAR_EDITION)
         target.setHandleAudioBecomingNoisy(owns)
     }
 
@@ -9701,6 +9765,8 @@ class PlaybackService : MediaLibraryService() {
         closeAudioEffectSession()
         bluetoothTracker.stop()
         audioManager?.unregisterAudioDeviceCallback(outputDeviceCallback)
+        carFocusRequest?.let { req -> runCatching { audioManager?.abandonAudioFocusRequest(req) } }
+        carFocusRequest = null
         partySync?.stop()
         partySync = null
         player?.let {

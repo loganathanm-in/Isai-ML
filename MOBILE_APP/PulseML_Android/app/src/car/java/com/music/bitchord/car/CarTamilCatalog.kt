@@ -14,8 +14,9 @@ data class CarShelfSpec(
 )
 
 /**
- * Curated 1985-generation Tamil music catalog & strict Tamil-only filter.
- * Zero Hindi, zero English, zero Telugu/Malayalam/Kannada leaks on Dad's car stereo.
+ * Curated 1985-generation Tamil music & Devotional catalog.
+ * Strictly TAMIL ONLY (zero Hindi, zero English, zero Malayalam/Kannada).
+ * Telugu is allowed ONLY when explicitly requested by the driver.
  */
 object CarTamilCatalog {
 
@@ -29,7 +30,7 @@ object CarTamilCatalog {
         CarShelfSpec(
             id = "evergreen_90s",
             title = "90s Tamil Evergreen",
-            subtitle = "Memories from the Golden Era",
+            subtitle = "Golden Era Memories",
             query = "90s tamil evergreen melody hit songs",
         ),
         CarShelfSpec(
@@ -52,21 +53,54 @@ object CarTamilCatalog {
         ),
         CarShelfSpec(
             id = "highway_drive",
-            title = "Dzire Highway Drive",
-            subtitle = "Smooth Night & Long-Road Tamil",
+            title = "Highway Night Drive",
+            subtitle = "Smooth Long-Road Tamil",
             query = "tamil night drive highway melody songs 90s 2000s",
         ),
         CarShelfSpec(
             id = "morning_calm",
-            title = "Morning Positive Tamil",
-            subtitle = "Peaceful Start for the Road",
+            title = "Morning Pleasant Tamil",
+            subtitle = "Fresh Start for the Road",
             query = "tamil morning feel good pleasant melody songs",
         ),
         CarShelfSpec(
             id = "peppy_retro",
-            title = "90s & 2000s Mass Beats",
-            subtitle = "Deva · Rajini · Kamal · Vijay Classics",
+            title = "90s & 2000s Mass Hits",
+            subtitle = "Deva · Rajini · Kamal · Vijay",
             query = "90s tamil mass hit songs deva rajinikanth",
+        ),
+    )
+
+    val DEVOTIONAL_SHELVES: List<CarShelfSpec> = listOf(
+        CarShelfSpec(
+            id = "dev_murugan",
+            title = "Murugan Songs",
+            subtitle = "Kandha Sashti · Vel Maaral · T.M. Soundararajan",
+            query = "lord murugan tamil devotional hit songs",
+        ),
+        CarShelfSpec(
+            id = "dev_vinayagar",
+            title = "Vinayagar Songs",
+            subtitle = "Pillaiyar · Ganapathy Morning Blessings",
+            query = "vinayagar ganapathy tamil devotional songs",
+        ),
+        CarShelfSpec(
+            id = "dev_perumal",
+            title = "Venkatesa Perumal",
+            subtitle = "Suprabhatam · Govinda · Balaji Classics",
+            query = "venkatesa perumal balaji tamil devotional songs",
+        ),
+        CarShelfSpec(
+            id = "dev_amman",
+            title = "Amman Songs",
+            subtitle = "Mariamman · Sakthi · L.R. Eswari",
+            query = "amman mariamman tamil devotional songs",
+        ),
+        CarShelfSpec(
+            id = "dev_shiva_ayyappan",
+            title = "Shiva & Ayyappan",
+            subtitle = "Harivarasanam · Thiruvasagam · Peaceful Chants",
+            query = "lord shiva ayyappan tamil devotional songs",
         ),
     )
 
@@ -81,84 +115,113 @@ object CarTamilCatalog {
         "Deva Hits",
     )
 
-    // Hard negative keywords — immediately reject non-Tamil leakage!
-    private val NON_TAMIL_BLOCKLIST = listOf(
+    val DEVOTIONAL_QUICK_CHIPS: List<String> = listOf(
+        "Murugan",
+        "Vinayagar",
+        "Venkatesa Perumal",
+        "Amman",
+        "Ayyappan",
+        "Shiva",
+        "Kandha Sashti",
+        "L.R. Eswari",
+    )
+
+    private val NON_TAMIL_NON_TELUGU_BLOCK = listOf(
         "bollywood", "hindi", "punjabi", "arijit", "pritam", "kumar sanu", "alka yagnik",
         "udit narayan", "kishore kumar", "lata mangeshkar", "mohammed rafi", "sonu nigam",
-        "shreya ghoshal hindi", "neha kakkar", "badshah", "honey singh", "diljit", "atif aslam",
-        "yrf", "zee music", "tips official", "t-series", "bhojpuri", "gujarati", "marathi",
-        "bengali", "telugu", "tollywood", "aditya music", "mango music", "geetha arts",
-        "thaman", "devi sri prasad", "keeravani", "malayalam", "mollywood", "manorama music",
-        "muzik247", "kannada", "sandalwood", "anand audio", "english song", "taylor swift",
-        "justin bieber", "ed sheeran", "drake", "billie eilish", "dua lipa", "weeknd",
-        "eminem", "coldplay", "imagine dragons", "bruno mars", "official vevo", "kpop", "bts",
-        "pyar", "ishq", "dil ", "meri", "teri", "tum ", "mohabbat", "zindagi", "sanam",
-        "aashiqui", "khamoshiyan", "kabir singh", "nuvvu", "prema", "gundello",
+        "neha kakkar", "badshah", "honey singh", "diljit", "atif aslam", "yrf", "zee music",
+        "tips official", "t-series hindi", "bhojpuri", "gujarati", "marathi", "bengali",
+        "malayalam", "mollywood", "manorama music", "muzik247", "kannada", "sandalwood",
+        "anand audio", "english song", "taylor swift", "justin bieber", "ed sheeran",
+        "drake", "billie eilish", "dua lipa", "weeknd", "eminem", "coldplay",
+        "imagine dragons", "bruno mars", "official vevo", "kpop", "bts", "pyar",
+        "ishq", "dil ", "meri", "teri", "tum ", "mohabbat", "zindagi", "sanam",
+        "aashiqui", "khamoshiyan", "kabir singh", "tu hi", "raanjhana", "english",
+    )
+
+    private val TELUGU_ONLY_BLOCK = listOf(
+        "telugu", "tollywood", "aditya music", "mango music", "geetha arts",
+        "thaman", "devi sri prasad", "keeravani", "nuvvu", "gundello", "prema",
     )
 
     private val TAMIL_STRONG_MARKERS = listOf(
         "tamil", "tamizh", "kollywood", "ilaiyaraaja", "ilayaraja", "isaignani",
         "rahman", "a.r. rahman", "spb", "balasubrahmanyam", "janaki", "chithra",
-        "susheela", "yesudas tamil", "deva", "vidyasagar", "harris jayaraj", "yuvan",
-        "anirudh", "gv prakash", "imman", "santhosh narayanan", "rajini", "kamal",
-        "vijay", "ajith", "suriya", "surya", "vikram", "maniratnam", "mani ratnam",
-        "sun music", "sony music south", "think music", "saregama tamil", "lahari tamil",
-        "aditya tamil", "kadhal", "poongatru", "uyire", "munbe", "muthumani", "nenje",
-        "kanmani", "enna solla", "vaseegara", "malargale", "pachai nirame", "vellai pookal",
-        "roja", "thalapathi", "mouna ragam", "alaipayuthey", "vaaranam", "minnale",
+        "susheela", "deva", "vidyasagar", "harris jayaraj", "yuvan", "anirudh",
+        "gv prakash", "imman", "santhosh narayanan", "rajini", "kamal", "vijay",
+        "ajith", "suriya", "vikram", "mani ratnam", "sun music", "sony music south",
+        "think music", "saregama tamil", "lahari tamil", "murugan", "vinayagar",
+        "perumal", "amman", "mariamman", "ayyappan", "thiruvasagam", "kandha sashti",
+        "muthumani", "kanmani", "vaseegara", "munbe", "malargale", "roja", "thalapathi",
+        "alaipayuthey", "minnale", "vaaranam", "l.r. eswari", "tms", "soundararajan",
     )
 
-    /** Returns true ONLY if the track is Tamil or strongly Tamil-adjacent (zero Hindi/English). */
-    fun isStrictlyTamil(song: Song): Boolean {
+    fun isExplicitlyTelugu(rawText: String): Boolean {
+        val lower = rawText.lowercase(Locale.ROOT)
+        if (rawText.any { it.code in 0x0C00..0x0C7F }) return true
+        return Regex("\\b(telugu|tollywood|తెలుగు)\\b").containsMatchIn(lower)
+    }
+
+    /**
+     * Strictly allows TAMIL only (default), OR TELUGU only when [allowTelugu] is true
+     * AND the user explicitly asked for Telugu. Hindi, English, Malayalam, Kannada
+     * are ALWAYS rejected!
+     */
+    fun isAllowedLanguage(song: Song, allowTelugu: Boolean): Boolean {
         val text = "${song.title} ${song.artist} ${song.albumName.orEmpty()} ${song.playbackSource.orEmpty()}"
-        // 1. Unicode script check — instant reject for Hindi/Telugu/Malayalam/Kannada scripts
-        var hasTamilScript = false
+        var hasTamil = false
+        var hasTelugu = false
         for (ch in text) {
             when (ch.code) {
-                in 0x0B80..0x0BFF -> hasTamilScript = true
-                in 0x0900..0x097F, // Devanagari (Hindi)
-                in 0x0C00..0x0C7F, // Telugu
-                in 0x0D00..0x0D7F, // Malayalam
-                in 0x0C80..0x0CFF -> return false // Kannada
+                in 0x0B80..0x0BFF -> hasTamil = true
+                in 0x0C00..0x0C7F -> hasTelugu = true
+                in 0x0900..0x097F, // Hindi / Devanagari -> ALWAYS BLOCK
+                in 0x0D00..0x0D7F, // Malayalam -> ALWAYS BLOCK
+                in 0x0C80..0x0CFF -> return false // Kannada -> ALWAYS BLOCK
             }
         }
-        if (hasTamilScript) return true
+        if (hasTamil) return true
+        if (hasTelugu) return allowTelugu
 
         val lower = text.lowercase(Locale.ROOT)
         val hasStrongTamil = TAMIL_STRONG_MARKERS.any { lower.contains(it) }
         val lang = IsaiMLSmartRadio.detectLanguage(text)
 
-        if (lang == MusicLang.TAMIL) return true
-        if (lang == MusicLang.HINDI || lang == MusicLang.ENGLISH ||
-            lang == MusicLang.TELUGU || lang == MusicLang.MALAYALAM ||
-            lang == MusicLang.KANNADA
-        ) return false
-
-        if (NON_TAMIL_BLOCKLIST.any { lower.contains(it) } && !hasStrongTamil) return false
-        return true // Neutral title from a Tamil-locked query is accepted unless blocked
+        return when (lang) {
+            MusicLang.TAMIL -> true
+            MusicLang.TELUGU -> allowTelugu
+            MusicLang.HINDI, MusicLang.ENGLISH, MusicLang.MALAYALAM, MusicLang.KANNADA -> false
+            MusicLang.UNKNOWN -> {
+                if (NON_TAMIL_NON_TELUGU_BLOCK.any { lower.contains(it) } && !hasStrongTamil) return false
+                if (!allowTelugu && TELUGU_ONLY_BLOCK.any { lower.contains(it) } && !hasStrongTamil) return false
+                true
+            }
+        }
     }
 
-    /** Filters a list of candidate songs strictly to Tamil; never returns Hindi/English. */
     fun filterTamilOnly(songs: List<Song>): List<Song> =
-        songs.filter { isStrictlyTamil(it) }.distinctBy { it.videoId }
+        songs.filter { isAllowedLanguage(it, allowTelugu = false) }.distinctBy { it.videoId }
 
-    /** Ensures every voice/manual online search is Tamil-locked. */
-    fun tamilifyQuery(rawQuery: String): String {
+    fun filterAllowed(songs: List<Song>, allowTelugu: Boolean): List<Song> =
+        songs.filter { isAllowedLanguage(it, allowTelugu = allowTelugu) }.distinctBy { it.videoId }
+
+    fun localizeQuery(rawQuery: String, allowTelugu: Boolean): String {
         val q = rawQuery.trim()
         if (q.isEmpty()) return "90s tamil evergreen hit songs"
         val lower = q.lowercase(Locale.ROOT)
-        val hasTamilWord = lower.contains("tamil") || lower.contains("tamizh") || lower.contains("தமிழ்")
-        return if (hasTamilWord) q else "$q tamil song"
+        if (allowTelugu && isExplicitlyTelugu(q)) return q
+        val hasTamil = lower.contains("tamil") || lower.contains("tamizh") || lower.contains("தமிழ்")
+        return if (hasTamil) q else "$q tamil song"
     }
 
-    // ---- Fuzzy Offline Song Matcher (matches Tanglish/short Tamil voice input!) ----
+    // ---- Fuzzy Offline Song Matcher ----
 
     private val FILLER_TOKENS = setOf(
         "song", "songs", "paattu", "paatu", "pattu", "padu", "padal", "music", "audio",
         "video", "official", "lyric", "lyrics", "lyrical", "hd", "4k", "hq", "full",
         "play", "vai", "vaiye", "vaiyee", "podu", "podunga", "kudu", "enaku", "enakku",
         "intha", "antha", "oru", "please", "anna", "machan", "boss", "from", "the",
-        "movie", "film", "tamil", "tamizh", "download", "downloaded", "offline",
+        "movie", "film", "tamil", "tamizh", "download", "downloaded", "offline", "telugu",
     )
 
     private fun normalizePhonetic(raw: String): String {
@@ -166,7 +229,6 @@ object CarTamilCatalog {
             .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-        // Common Tamil-English spelling variations so "muthu mani" == "muthumani" == "mutumani"
         s = s.replace("oo", "u")
             .replace("ee", "i")
             .replace("aa", "a")
@@ -184,7 +246,6 @@ object CarTamilCatalog {
             .map { it.trim() }
             .filter { it.length >= 2 && it !in FILLER_TOKENS }
 
-    /** Finds the best matching downloaded/local song for a short voice phrase like "muthumani". */
     fun findBestOfflineMatch(query: String, library: List<Song>): Song? {
         if (library.isEmpty()) return null
         val qNorm = normalizePhonetic(query).replace(" ", "")
@@ -197,21 +258,17 @@ object CarTamilCatalog {
         for (song in library) {
             val titleNorm = normalizePhonetic(song.title)
             val artistNorm = normalizePhonetic(song.artist)
-            val fullNorm = "$titleNorm $artistNorm"
-            val fullCompact = fullNorm.replace(" ", "")
+            val fullCompact = "$titleNorm $artistNorm".replace(" ", "")
             val titleCompact = titleNorm.replace(" ", "")
             val sTokens = keyTokens("${song.title} ${song.artist}")
 
             var score = 0.0
-            // 1. Exact compact substring (handles "muthumani" vs "Muthu Mani Maalai")
             val qCompactTokens = qTokens.joinToString("")
             if (qCompactTokens.length >= 3 && titleCompact.contains(qCompactTokens)) {
                 score += 120.0
             } else if (qCompactTokens.length >= 3 && fullCompact.contains(qCompactTokens)) {
                 score += 95.0
             }
-
-            // 2. Per-token matching + Levenshtein closeness
             if (qTokens.isNotEmpty()) {
                 var matchedWeight = 0.0
                 for (qt in qTokens) {
@@ -220,33 +277,29 @@ object CarTamilCatalog {
                     } else if (artistNorm.contains(qt)) {
                         matchedWeight += 0.75
                     } else {
-                        val bestTokenSim = sTokens.maxOfOrNull { st -> similarity(qt, st) } ?: 0.0
-                        if (bestTokenSim >= 0.72) matchedWeight += bestTokenSim
+                        val bestSim = sTokens.maxOfOrNull { st -> similarity(qt, st) } ?: 0.0
+                        if (bestSim >= 0.72) matchedWeight += bestSim
                     }
                 }
                 score += (matchedWeight / qTokens.size) * 80.0
             }
-
-            // 3. Whole-title rough similarity for single-word fuzzy hits
             if (qCompactTokens.length >= 4 && titleCompact.isNotEmpty()) {
                 val head = titleCompact.take(min(titleCompact.length, qCompactTokens.length + 4))
                 score += similarity(qCompactTokens, head) * 35.0
             }
-
             if (score > bestScore) {
                 bestScore = score
                 bestSong = song
             }
         }
-        return if (bestScore >= 52.0) bestSong else null
+        return if (bestScore >= 50.0) bestSong else null
     }
 
     private fun similarity(a: String, b: String): Double {
         if (a == b) return 1.0
         if (a.isEmpty() || b.isEmpty()) return 0.0
         val maxLen = maxOf(a.length, b.length)
-        val dist = levenshtein(a, b)
-        return 1.0 - dist.toDouble() / maxLen.toDouble()
+        return 1.0 - levenshtein(a, b).toDouble() / maxLen.toDouble()
     }
 
     private fun levenshtein(a: String, b: String): Int {
