@@ -62,6 +62,7 @@ import com.music.bitchord.playback.EqualizerPreset
 import com.music.bitchord.playback.playSongs
 import com.music.bitchord.playback.rememberMediaController
 import com.music.bitchord.playback.rememberPlayerState
+import com.music.bitchord.ui.player.rememberArtworkMesh
 import com.music.bitchord.ui.theme.BitChordTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -390,7 +391,10 @@ class CarMainActivity : AppCompatActivity() {
                 }
             }
 
-            // Dynamic Palette color (ZERO GPU blur -> buttery 60fps!)
+            // Authentic IsaiML.apk ArtworkMeshBackdrop texture (baked off main thread, 0ms RenderEffect, 60fps!)
+            val artworkMesh = rememberArtworkMesh(playerState.song?.thumbnailUrl)
+
+            // Dynamic Palette color (used solely for subtle Liquid-Glass left rail tint!)
             var dominantColor by remember { mutableStateOf(Color(0xFF4A182B)) }
             val currentArt = playerState.song?.thumbnailUrl
             LaunchedEffect(currentArt) {
@@ -761,6 +765,7 @@ class CarMainActivity : AppCompatActivity() {
                         },
                         isOnline = isOnline,
                         dominantColor = dominantColor,
+                        artworkMesh = artworkMesh,
                         playerState = playerState,
                         voiceStatus = voiceStatus,
                         homeOrder = homeOrder,
@@ -844,7 +849,6 @@ class CarMainActivity : AppCompatActivity() {
                         },
                         onDeleteDownload = { song -> scope.launch { Downloads.delete(this@CarMainActivity, song.videoId); loadDownloads() } },
                         onOpenFullPlayer = { mode -> fullPlayerInitialMode = mode; fullPlayerOpen = true },
-                        onOpenVideo = { fullPlayerOpen = false; videoOpen = true },
                         onOpenMaps = {
                             if (mapsOverlayEnabled && Settings.canDrawOverlays(this@CarMainActivity)) {
                                 CarMapsOverlayService.show(this@CarMainActivity)
@@ -897,10 +901,10 @@ class CarMainActivity : AppCompatActivity() {
                         onChangeAppIconColor = { key -> CarPreferences.setAppIconColor(this@CarMainActivity, key) },
                     )
 
-                    // Seamless Full-Bleed Magale-Style Landscape Player (Zero Seam + Inline Lyrics + ±10s Double Tap!)
+                    // Authentic IsaiML.apk LandscapePlayerLayout Clone (two-column uncropped cover + ArtworkMesh!)
                     CarFullPlayerOverlay(
                         visible = fullPlayerOpen,
-                        dominantColor = dominantColor,
+                        artworkMesh = artworkMesh,
                         playerState = playerState,
                         savedIds = savedMap.keys,
                         activeDownloads = activeDownloads,
@@ -915,7 +919,6 @@ class CarMainActivity : AppCompatActivity() {
                         onPrevious = { controller?.let { it.seekToPrevious(); it.playWhenReady = true; it.play() } },
                         onSeekTo = { ms -> controller?.seekTo(ms) },
                         onDownloadCurrent = { playerState.song?.let { Downloads.enqueue(this@CarMainActivity, it, from = "ML Royal Home") } },
-                        onOpenVideo = { fullPlayerOpen = false; videoOpen = true },
                         onMicTap = { startActivityVoice(::executeSpokenCommand) },
                         onVolumeChange = { pct ->
                             val idx = (maxVol * (pct.coerceIn(0, 100) / 100f)).roundToInt()
@@ -927,12 +930,13 @@ class CarMainActivity : AppCompatActivity() {
                         },
                     )
 
-                    // TextureView Hardware-Accelerated HD Video Overlay (ZERO black screen + ±10s Double Tap!)
+                    // 480p Smooth-Buffered TextureView HD Video Player (YouTube-style 2.3s auto-hide HUD!)
                     CarVideoPlayerOverlay(
                         visible = videoOpen,
                         song = playerState.song,
                         isPlaying = playerState.isPlaying,
                         voiceListening = voiceStatus.awakeListening,
+                        durationMs = playerState.durationMs,
                         audioPositionMs = { playerState.position.positionMs },
                         onSeekTo = { ms -> controller?.seekTo(ms) },
                         bottomBarClearanceDp = bottomBarClearanceDp,

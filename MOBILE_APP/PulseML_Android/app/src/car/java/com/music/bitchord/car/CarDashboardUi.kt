@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -49,27 +50,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OndemandVideo
-import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
@@ -78,13 +84,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -123,7 +128,14 @@ import com.music.bitchord.R
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.download.DownloadState
 import com.music.bitchord.playback.PlayerState
+import com.music.bitchord.ui.components.IosSwitch
 import com.music.bitchord.ui.components.IsaiMLSiriOrbIcon
+import com.music.bitchord.ui.player.ArtworkMesh
+import com.music.bitchord.ui.player.ArtworkMeshBackdrop
+import com.music.bitchord.ui.screens.IosIconBadge
+import com.music.bitchord.ui.screens.RowDivider
+import com.music.bitchord.ui.screens.SettingsGroup
+import com.music.bitchord.ui.screens.SettingsRow
 import com.music.bitchord.ui.theme.SFProDisplay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -189,19 +201,22 @@ private fun glassModifier(
 ): Modifier {
     val bgBrush = if (active) {
         Brush.verticalGradient(
-            listOf(palette.accent.copy(alpha = 0.34f), palette.accent.copy(alpha = 0.16f)),
+            listOf(palette.accent.copy(alpha = 0.36f), palette.accent.copy(alpha = 0.16f)),
         )
     } else if (tint != Color.Transparent) {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.11f),
-                tint.copy(alpha = 0.16f),
-                Color.White.copy(alpha = 0.055f),
+                Color.White.copy(alpha = 0.14f),
+                tint.copy(alpha = 0.14f),
+                Color(0xFF0E0B10).copy(alpha = 0.34f),
             ),
         )
     } else {
         Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.055f)),
+            listOf(
+                Color.White.copy(alpha = 0.13f),
+                Color(0xFF0E0B10).copy(alpha = 0.28f),
+            ),
         )
     }
     return Modifier
@@ -210,8 +225,8 @@ private fun glassModifier(
         .border(
             width = if (active) 1.15.dp else 0.85.dp,
             brush = Brush.verticalGradient(
-                if (active) listOf(palette.accent.copy(alpha = 0.85f), palette.accent.copy(alpha = 0.25f))
-                else listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.07f)),
+                if (active) listOf(palette.accent.copy(alpha = 0.88f), palette.accent.copy(alpha = 0.28f))
+                else listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.08f)),
             ),
             shape = RoundedCornerShape(radius.dp),
         )
@@ -223,6 +238,7 @@ fun CarDashboardScreen(
     onSelectTab: (CarTab) -> Unit,
     isOnline: Boolean,
     dominantColor: Color,
+    artworkMesh: ArtworkMesh?,
     playerState: PlayerState,
     voiceStatus: CarVoiceStatus,
     homeOrder: List<CarShelfSpec>,
@@ -274,7 +290,6 @@ fun CarDashboardScreen(
     onDownloadBulk: (List<Song>, String) -> Unit,
     onDeleteDownload: (Song) -> Unit,
     onOpenFullPlayer: (FullPlayerRightMode) -> Unit,
-    onOpenVideo: () -> Unit,
     onOpenMaps: () -> Unit,
     onManualVoiceAsk: () -> Unit,
     onScopedVoiceAsk: ((String?) -> Unit) -> Unit,
@@ -318,39 +333,58 @@ fun CarDashboardScreen(
     val palette = remember(themeStyle) { carPaletteFor(themeStyle) }
     var confirmDeleteSong by remember { mutableStateOf<Song?>(null) }
 
-    // 60fps ZERO-BLUR dynamic ambient gradient extracted via Palette (replaces laggy Modifier.blur(46.dp)!)
-    val ambientTop = Color(
-        red = (dominantColor.red * 0.42f + palette.bgTop.red * 0.58f).coerceIn(0f, 1f),
-        green = (dominantColor.green * 0.42f + palette.bgTop.green * 0.58f).coerceIn(0f, 1f),
-        blue = (dominantColor.blue * 0.42f + palette.bgTop.blue * 0.58f).coerceIn(0f, 1f),
-        alpha = 1f,
-    )
+    // Authentic IsaiML.apk ArtworkMeshBackdrop: vibrant blurred cover-synced glow (0ms RenderEffect, 60fps!)
+    val fallbackBg = remember(palette.bgTop) { palette.bgTop }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(ambientTop, palette.bgBottom, palette.bgTop),
+    Box(modifier = Modifier.fillMaxSize()) {
+        ArtworkMeshBackdrop(
+            mesh = artworkMesh,
+            fallback = fallbackBg,
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Soft readability scrim keeping the cover's full color glow alive underneath
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.28f),
+                            palette.bgBottom.copy(alpha = 0.38f),
+                            Color.Black.copy(alpha = 0.42f),
+                        ),
+                    ),
                 ),
-            ),
-    ) {
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                // Clears myTVS bottom bar + leaves room for our floating draggable Liquid Glass bottom pill!
                 .padding(
-                    start = leftStripPadDp.dp + 12.dp,
+                    start = leftStripPadDp.dp + 10.dp,
                     top = 10.dp,
-                    bottom = bottomBarClearanceDp.dp + 72.dp,
+                    bottom = bottomBarClearanceDp.dp + 10.dp,
                     end = 12.dp,
                 ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // ---- 1. Wide Center Browser Pane (way more breathing room with floating bottom nav!) ----
+            // ---- 1. Bold Wide Vertical Liquid-Glass LEFT Navigation Rail (myTVS AP-92 Ergonomic!) ----
+            CarLiquidGlassLeftRail(
+                activeTab = activeTab,
+                downloadsCount = downloads.size,
+                dominantColor = dominantColor,
+                mapsOverlayReady = hasOverlayPermission && mapsOverlayEnabled,
+                onSelectTab = onSelectTab,
+                onOpenMaps = onOpenMaps,
+                modifier = Modifier
+                    .width(122.dp)
+                    .fillMaxHeight(),
+            )
+
+            // ---- 2. Center Content Browser Pane ----
             Box(
                 modifier = Modifier
-                    .weight(1.44f)
+                    .weight(1.42f)
                     .fillMaxHeight(),
             ) {
                 when (activeTab) {
@@ -478,7 +512,6 @@ fun CarDashboardScreen(
                         isOnline = isOnline,
                         onRefresh = onRefreshDownloads,
                         onPlayFromList = onPlayFromList,
-                        onVoiceFilter = { cb -> onScopedVoiceAsk(cb) },
                         onRequestDelete = { confirmDeleteSong = it },
                     )
                     CarTab.SEARCH -> CarSearchPane(
@@ -539,7 +572,7 @@ fun CarDashboardScreen(
                 }
             }
 
-            // ---- 2. Persistent Right Now-Playing Liquid-Glass Deck (Drag UP / Pinch to Full Screen!) ----
+            // ---- 3. Persistent Right Now-Playing Liquid-Glass Deck (Tap big cover -> Full Screen!) ----
             CarNowPlayingDeck(
                 palette = palette,
                 dominantColor = dominantColor,
@@ -557,27 +590,10 @@ fun CarDashboardScreen(
                 onOpenFullPlayer = onOpenFullPlayer,
                 onMicTap = onManualVoiceAsk,
                 modifier = Modifier
-                    .weight(0.94f)
+                    .weight(0.96f)
                     .fillMaxHeight(),
             )
         }
-
-        // ---- 3. Authentic Draggable Apple iOS 26 / IsaiML.apk Liquid Glass Floating Bottom Bar! ----
-        CarFloatingLiquidNavBar(
-            activeTab = activeTab,
-            downloadsCount = downloads.size,
-            dominantColor = dominantColor,
-            mapsOverlayReady = hasOverlayPermission && mapsOverlayEnabled,
-            onSelectTab = onSelectTab,
-            onOpenMaps = onOpenMaps,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(
-                    start = leftStripPadDp.dp + 14.dp,
-                    end = 14.dp,
-                    bottom = bottomBarClearanceDp.dp + 8.dp,
-                ),
-        )
 
         if (nightDimmer > 0.01f) {
             Box(
@@ -610,141 +626,6 @@ fun CarDashboardScreen(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun CarNavRail(
-    palette: CarPalette,
-    dominantColor: Color,
-    activeTab: CarTab,
-    downloadsCount: Int,
-    mapsOverlayReady: Boolean,
-    onSelectTab: (CarTab) -> Unit,
-    onOpenMaps: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .then(glassModifier(palette, radius = 26, tint = dominantColor))
-            .padding(vertical = 8.dp, horizontal = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Brand Header: "ML CAR"
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 4.dp)) {
-            Image(
-                painter = painterResource(R.drawable.isaiml_white_note),
-                contentDescription = "ML CAR",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(28.dp),
-            )
-            Text(
-                text = "ML CAR",
-                fontFamily = SFProDisplay,
-                color = Color.White,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.W800,
-                letterSpacing = 1.2.sp,
-            )
-        }
-
-        // Smooth scrollable tab stack so ALL 6 bold buttons stay crisp on ANY screen height!
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            CarTab.entries.forEach { tab ->
-                val selected = activeTab == tab
-                val bg by animateColorAsState(
-                    targetValue = when {
-                        selected && tab == CarTab.DEVOTIONAL -> palette.gold.copy(alpha = 0.28f)
-                        selected -> palette.accent.copy(alpha = 0.90f)
-                        else -> Color.Transparent
-                    },
-                    label = "railBg",
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(bg)
-                        .clickable { onSelectTab(tab) }
-                        .padding(vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (tab == CarTab.DEVOTIONAL) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_devotional_temple),
-                            contentDescription = "Devotional",
-                            modifier = Modifier.size(24.dp),
-                        )
-                    } else {
-                        val icon: ImageVector = when (tab) {
-                            CarTab.HOME -> Icons.Rounded.Home
-                            CarTab.VIDEOS -> Icons.Rounded.OndemandVideo
-                            CarTab.DOWNLOADS -> Icons.Rounded.DownloadDone
-                            CarTab.SEARCH -> Icons.Rounded.Search
-                            CarTab.SETTINGS -> Icons.Rounded.Settings
-                            CarTab.DEVOTIONAL -> Icons.Rounded.Home
-                        }
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = tab.label,
-                            tint = if (selected) Color.White else palette.muted,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(1.dp))
-                    Text(
-                        text = if (tab == CarTab.DOWNLOADS && downloadsCount > 0) "$downloadsCount Saved" else tab.label,
-                        fontFamily = SFProDisplay,
-                        color = when {
-                            selected && tab == CarTab.DEVOTIONAL -> palette.gold
-                            selected -> Color.White
-                            else -> palette.muted
-                        },
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.W800 else FontWeight.W600,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-        // Pinned BIGGER authentic Google Maps button (with live green dot when floating bubble is ready!)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.08f))))
-                .border(0.9.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
-                .clickable(onClick = onOpenMaps)
-                .padding(vertical = 8.dp, horizontal = 5.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (mapsOverlayReady) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(palette.green),
-                )
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(
-                    painter = painterResource(R.drawable.ic_google_maps_pin),
-                    contentDescription = "Google Maps",
-                    modifier = Modifier.size(28.dp),
-                )
-                Spacer(Modifier.height(2.dp))
-                Text("Maps", fontFamily = SFProDisplay, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.W800)
-            }
-        }
     }
 }
 
@@ -1174,7 +1055,8 @@ private fun CarNowPlayingDeck(
             )
         }
 
-        // Clean Top Bar: Online pill + Expand button + Animated IsaiMLSiriOrbIcon Voice Button!
+        // Isolated Top Bar: Online pill on far left + ONE spacious 60dp Siri Voice Orb on far top-right!
+        // ZERO Expand / Video / Home icons crowded near the Mic!
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1183,46 +1065,51 @@ private fun CarNowPlayingDeck(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
+                    .background(Color.White.copy(alpha = 0.14f))
                     .border(0.8.dp, Color.White.copy(alpha = 0.26f), CircleShape)
-                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(if (isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff, null, tint = if (isOnline) Color.White else palette.amber, modifier = Modifier.size(13.dp))
+                Icon(
+                    if (isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
+                    null,
+                    tint = if (isOnline) Color(0xFF34C759) else palette.amber,
+                    modifier = Modifier.size(14.dp),
+                )
                 Spacer(Modifier.width(5.dp))
-                Text(if (isOnline) "Online" else "Offline", fontFamily = SFProDisplay, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.W700)
+                Text(
+                    if (isOnline) "Online" else "Offline",
+                    fontFamily = SFProDisplay,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.W700,
+                )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { onOpenFullPlayer(FullPlayerRightMode.CONTROLS) },
-                    enabled = song != null,
-                    modifier = Modifier.size(40.dp).then(glassModifier(palette, radius = 20)),
-                ) {
-                    Icon(Icons.Rounded.OpenInFull, "Full Player", tint = Color.White, modifier = Modifier.size(18.dp))
-                }
-                // Authentic animated Siri-style Voice Orb (shows spinning glow instantly when listening!)
-                Box(
-                    modifier = Modifier
-                        .clickable(onClick = onMicTap),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    IsaiMLSiriOrbIcon(
-                        active = voiceStatus.awakeListening,
-                        size = 46.dp,
-                    )
-                }
+            // Single isolated driver-safe Mic Orb (60dp tap zone!)
+            Box(
+                modifier = Modifier
+                    .size(60.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMicTap),
+                contentAlignment = Alignment.Center,
+            ) {
+                IsaiMLSiriOrbIcon(
+                    active = voiceStatus.awakeListening,
+                    size = 54.dp,
+                )
             }
         }
 
-        // Drag-Up / Swipe-Left-Right / Pinch-to-Zoom Artwork Thumbnail!
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        // Responsive BIG Album Artwork — ONE tap (or drag up / pinch!) opens Full-Screen Player!
+        BoxWithConstraints(
             modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
                 .pointerInput(song?.videoId) {
                     detectVerticalDragGestures(
                         onDragEnd = {
-                            if (dragY.value < -65f && song != null) {
+                            if (dragY.value < -60f && song != null) {
                                 onOpenFullPlayer(FullPlayerRightMode.CONTROLS)
                             }
                             scope.launch { dragY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
@@ -1234,62 +1121,75 @@ private fun CarNowPlayingDeck(
                         },
                     )
                 },
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(134.dp)
-                    .offset { IntOffset(dragX.value.roundToInt(), 0) }
-                    .graphicsLayer { rotationZ = (dragX.value / 26f).coerceIn(-6f, 6f) }
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(palette.glassHigh)
-                    .border(0.95.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
-                    .pointerInput(song?.videoId) {
-                        detectTransformGestures { _, _, zoom, _ ->
-                            if (zoom > 1.12f && song != null) {
-                                onOpenFullPlayer(FullPlayerRightMode.CONTROLS)
+            val artSize = minOf(maxHeight - 62.dp, maxWidth * 0.66f, 196.dp).coerceAtLeast(116.dp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier
+                        .size(artSize)
+                        .offset { IntOffset(dragX.value.roundToInt(), 0) }
+                        .graphicsLayer { rotationZ = (dragX.value / 26f).coerceIn(-6f, 6f) }
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(palette.glassHigh)
+                        .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(22.dp))
+                        .pointerInput(song?.videoId) {
+                            detectTransformGestures { _, _, zoom, _ ->
+                                if (zoom > 1.12f && song != null) {
+                                    onOpenFullPlayer(FullPlayerRightMode.CONTROLS)
+                                }
                             }
                         }
-                    }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragEnd = {
-                                if (dragX.value < -85f) onNext()
-                                else if (dragX.value > 85f) onPrevious()
-                                scope.launch { dragX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
-                            },
-                            onDragCancel = { scope.launch { dragX.animateTo(0f, spring()) } },
-                            onHorizontalDrag = { _, d -> scope.launch { dragX.snapTo((dragX.value + d).coerceIn(-140f, 140f)) } },
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (dragX.value < -85f) onNext()
+                                    else if (dragX.value > 85f) onPrevious()
+                                    scope.launch { dragX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
+                                },
+                                onDragCancel = { scope.launch { dragX.animateTo(0f, spring()) } },
+                                onHorizontalDrag = { _, d -> scope.launch { dragX.snapTo((dragX.value + d).coerceIn(-140f, 140f)) } },
+                            )
+                        }
+                        .clickable(enabled = song != null) { onOpenFullPlayer(FullPlayerRightMode.CONTROLS) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (song?.thumbnailUrl != null) {
+                        AsyncImage(
+                            model = song.thumbnailUrl,
+                            contentDescription = song.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(R.drawable.isaiml_note_mark),
+                            contentDescription = "ML Royal Home",
+                            modifier = Modifier.size(artSize * 0.56f),
                         )
                     }
-                    .clickable(enabled = song != null) { onOpenFullPlayer(FullPlayerRightMode.CONTROLS) },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (song?.thumbnailUrl != null) {
-                    AsyncImage(model = song.thumbnailUrl, contentDescription = song.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    Image(painter = painterResource(R.drawable.isaiml_note_mark), contentDescription = "ML Royal Home", modifier = Modifier.size(76.dp))
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = song?.title ?: "ML Royal Home",
+                    fontFamily = SFProDisplay,
+                    color = palette.text,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.W800,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = song?.artist ?: "Tap album art for full screen",
+                    fontFamily = SFProDisplay,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
             }
-            Spacer(Modifier.height(9.dp))
-            Text(
-                text = song?.title ?: "ML Royal Home",
-                fontFamily = SFProDisplay,
-                color = palette.text,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.W800,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = song?.artist ?: "Tap or swipe up for full screen",
-                fontFamily = SFProDisplay,
-                color = palette.muted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
         }
 
         // Scrubber
@@ -1308,54 +1208,54 @@ private fun CarNowPlayingDeck(
             }
         }
 
-        // Clean Transport Controls: Download · Prev · Play/Pause · Next · Lyrics
+        // Clean Driving-Safe Transport Controls: Save · Prev · Play/Pause · Next · Lyrics (ZERO Video button!)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             IconButton(
                 onClick = onDownloadCurrent,
                 enabled = song != null && !isSaved && dlState !is DownloadState.Running,
-                modifier = Modifier.size(42.dp).then(glassModifier(palette, radius = 21)),
+                modifier = Modifier.size(46.dp).then(glassModifier(palette, radius = 23)),
             ) {
                 when {
-                    isSaved -> Icon(Icons.Rounded.CheckCircle, "Saved", tint = palette.green, modifier = Modifier.size(20.dp))
-                    dlState is DownloadState.Running -> CircularProgressIndicator(progress = { dlState.fraction.coerceIn(0.05f, 1f) }, color = palette.accent, strokeWidth = 2.2.dp, modifier = Modifier.size(18.dp))
-                    else -> Icon(Icons.Rounded.Download, "Download", tint = Color.White, modifier = Modifier.size(20.dp))
+                    isSaved -> Icon(Icons.Rounded.CheckCircle, "Saved", tint = palette.green, modifier = Modifier.size(22.dp))
+                    dlState is DownloadState.Running -> CircularProgressIndicator(progress = { dlState.fraction.coerceIn(0.05f, 1f) }, color = palette.accent, strokeWidth = 2.4.dp, modifier = Modifier.size(20.dp))
+                    else -> Icon(Icons.Rounded.Download, "Download", tint = Color.White, modifier = Modifier.size(22.dp))
                 }
             }
             IconButton(
                 onClick = onPrevious,
-                modifier = Modifier.size(52.dp).then(glassModifier(palette, radius = 26)),
-            ) { Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(31.dp)) }
+                modifier = Modifier.size(56.dp).then(glassModifier(palette, radius = 28)),
+            ) { Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(34.dp)) }
 
             Box(
                 modifier = Modifier
-                    .size(66.dp)
+                    .size(70.dp)
                     .clip(CircleShape)
                     .background(Brush.linearGradient(listOf(palette.accent, palette.accentDeep)))
-                    .border(1.dp, Color.White.copy(alpha = 0.40f), CircleShape)
+                    .border(1.1.dp, Color.White.copy(alpha = 0.44f), CircleShape)
                     .clickable(onClick = onTogglePlayPause),
                 contentAlignment = Alignment.Center,
             ) {
                 if (playerState.isLoading) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.6.dp, modifier = Modifier.size(26.dp))
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.6.dp, modifier = Modifier.size(28.dp))
                 } else {
-                    Icon(if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause", tint = Color.White, modifier = Modifier.size(38.dp))
+                    Icon(if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause", tint = Color.White, modifier = Modifier.size(40.dp))
                 }
             }
 
             IconButton(
                 onClick = onNext,
-                modifier = Modifier.size(52.dp).then(glassModifier(palette, radius = 26)),
-            ) { Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(31.dp)) }
+                modifier = Modifier.size(56.dp).then(glassModifier(palette, radius = 28)),
+            ) { Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(34.dp)) }
 
             IconButton(
                 onClick = { onOpenFullPlayer(FullPlayerRightMode.LYRICS) },
                 enabled = song != null,
-                modifier = Modifier.size(42.dp).then(glassModifier(palette, radius = 21)),
-            ) { Icon(Icons.Rounded.Lyrics, "Lyrics", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                modifier = Modifier.size(46.dp).then(glassModifier(palette, radius = 23)),
+            ) { Icon(Icons.Rounded.Lyrics, "Lyrics", tint = Color.White, modifier = Modifier.size(22.dp)) }
         }
 
         // Sleek Tap-to-Show Volume Pill (auto-hides slider after 3s — ZERO permanent clutter!)
@@ -1448,7 +1348,6 @@ private fun CarDownloadsPane(
     isOnline: Boolean,
     onRefresh: () -> Unit,
     onPlayFromList: (List<Song>, Int) -> Unit,
-    onVoiceFilter: ((String?) -> Unit) -> Unit,
     onRequestDelete: (Song) -> Unit,
 ) {
     var filter by remember { mutableStateOf("") }
@@ -1481,47 +1380,31 @@ private fun CarDownloadsPane(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            OutlinedTextField(
-                value = filter,
-                onValueChange = { filter = it },
-                placeholder = { Text("Search saved offline songs…", fontFamily = SFProDisplay, color = palette.muted, fontSize = 12.5.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = palette.muted, modifier = Modifier.size(19.dp)) },
-                trailingIcon = {
-                    if (filter.isNotBlank()) {
-                        IconButton(onClick = { filter = "" }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Close, "Clear", tint = palette.muted, modifier = Modifier.size(17.dp))
-                        }
+        // NO Voice Mic button inside offline Saved tab (text search only!)
+        OutlinedTextField(
+            value = filter,
+            onValueChange = { filter = it },
+            placeholder = { Text("Search saved offline songs…", fontFamily = SFProDisplay, color = palette.muted, fontSize = 12.5.sp) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = palette.muted, modifier = Modifier.size(19.dp)) },
+            trailingIcon = {
+                if (filter.isNotBlank()) {
+                    IconButton(onClick = { filter = "" }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Close, "Clear", tint = palette.muted, modifier = Modifier.size(17.dp))
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = palette.accent,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                    focusedTextColor = palette.text,
-                    unfocusedTextColor = palette.text,
-                    focusedContainerColor = Color.White.copy(alpha = 0.08f),
-                    unfocusedContainerColor = Color.White.copy(alpha = 0.06f),
-                ),
-                modifier = Modifier.weight(1f),
-            )
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(palette.accent, palette.accentDeep)))
-                    .border(0.9.dp, Color.White.copy(alpha = 0.34f), CircleShape)
-                    .clickable {
-                        onVoiceFilter { spoken ->
-                            if (!spoken.isNullOrBlank()) filter = spoken
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Mic, "Search Saved by Voice", tint = Color.White, modifier = Modifier.size(22.dp))
-            }
-        }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = palette.accent,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                focusedTextColor = palette.text,
+                unfocusedTextColor = palette.text,
+                focusedContainerColor = Color.White.copy(alpha = 0.09f),
+                unfocusedContainerColor = Color.White.copy(alpha = 0.06f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
         Spacer(Modifier.height(10.dp))
         if (filtered.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1706,181 +1589,266 @@ private fun CarSettingsPane(
     var wakeDraft by remember(wakePhrase) { mutableStateOf(wakePhrase) }
     val context = LocalContext.current
 
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text("ML Royal Home Settings", fontFamily = SFProDisplay, color = palette.text, fontSize = 21.sp, fontWeight = FontWeight.W800)
-        Text("myTVS Smart Track AP-92 · Full Customization", fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.5.sp)
+    // Reuse authentic IsaiML.apk / Apple Music SettingsGroup, SettingsRow, RowDivider, IosIconBadge & IosSwitch!
+    val frostedScheme = MaterialTheme.colorScheme.copy(
+        surfaceVariant = Color(0xFF19161D).copy(alpha = 0.68f),
+        onBackground = Color.White,
+        onSurfaceVariant = Color(0xFFD0D0DA),
+    )
 
-        // Colored App Icon Picker (changes real home-screen launcher icon immediately!)
-        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
-            Text("App Icon Color", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.5.sp, fontWeight = FontWeight.W700)
-            Text("Changes the Isai ML Car icon on your myTVS home screen immediately.", fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.5.sp)
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf(
-                    "red" to Color(0xFFFF375F),
-                    "black" to Color(0xFF1C1C22),
-                    "white" to Color(0xFFF5F5F7),
-                    "purple" to Color(0xFFA855F7),
-                    "blue" to Color(0xFF2563EB),
-                    "gold" to Color(0xFFF5C96B),
-                ).forEach { (key, swatch) ->
-                    val selected = appIconColor == key
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable {
-                            onChangeAppIconColor(key)
-                            Toast.makeText(context, "App icon switched to ${key.uppercase()}!", Toast.LENGTH_SHORT).show()
-                        },
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(swatch)
-                                .border(if (selected) 2.5.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = if (key == "white" || key == "gold") Color.Black else Color.White, modifier = Modifier.size(20.dp))
+    MaterialTheme(colorScheme = frostedScheme) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+        ) {
+            Text(
+                text = "Settings",
+                fontFamily = SFProDisplay,
+                color = Color.White,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.W800,
+                letterSpacing = (-0.5).sp,
+                modifier = Modifier.padding(start = 16.dp, top = 4.dp),
+            )
+            Text(
+                text = "ML Royal Home · myTVS Smart Track AP-92",
+                fontFamily = SFProDisplay,
+                color = Color.White.copy(alpha = 0.68f),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 16.dp, bottom = 2.dp),
+            )
+
+            // ---- APPEARANCE ----
+            SettingsGroup(header = "Appearance", topSpacing = 14.dp) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IosIconBadge(Color(0xFFFF85C0), Color(0xFFFF375F), icon = Icons.Rounded.Palette)
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text("App Icon Color", fontFamily = SFProDisplay, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.W600)
+                            Text("Changes your home-screen squircle icon immediately.", fontFamily = SFProDisplay, color = Color(0xFFD0D0DA), fontSize = 11.5.sp)
                         }
-                        Spacer(Modifier.height(3.dp))
-                        Text(key.replaceFirstChar { it.uppercase() }, fontFamily = SFProDisplay, color = Color.White, fontSize = 10.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf(
+                            "red" to Color(0xFFFF375F),
+                            "black" to Color(0xFF1C1C22),
+                            "white" to Color(0xFFF5F5F7),
+                            "purple" to Color(0xFFA855F7),
+                            "blue" to Color(0xFF2563EB),
+                            "gold" to Color(0xFFF5C96B),
+                        ).forEach { (key, swatch) ->
+                            val selected = appIconColor == key
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable {
+                                    onChangeAppIconColor(key)
+                                    Toast.makeText(context, "App icon switched to ${key.uppercase()}!", Toast.LENGTH_SHORT).show()
+                                },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(swatch)
+                                        .border(if (selected) 2.4.dp else 0.9.dp, if (selected) Color.White else Color.White.copy(alpha = 0.28f), RoundedCornerShape(11.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = if (key == "white" || key == "gold") Color.Black else Color.White, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(key.replaceFirstChar { it.uppercase() }, fontFamily = SFProDisplay, color = Color.White, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
+                RowDivider()
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IosIconBadge(Color(0xFF5E5CE6), Color(0xFF3634A3), icon = Icons.Rounded.Tune)
+                        Spacer(Modifier.width(14.dp))
+                        Text("Glass Tint Theme", fontFamily = SFProDisplay, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.W600)
+                    }
+                    Spacer(Modifier.height(9.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("obsidian_glass" to "Obsidian", "crimson_royal" to "Crimson", "midnight_gold" to "Gold").forEach { (key, label) ->
+                            Box(modifier = glassModifier(palette, radius = 999, active = themeStyle == key).clickable { onChangeThemeStyle(key) }.padding(horizontal = 14.dp, vertical = 7.dp)) {
+                                Text(label, fontFamily = SFProDisplay, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.W600)
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        // Voice Wake Word & Diagnostic buttons
-        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
-            Text("Voice Control & Wake Word", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.5.sp, fontWeight = FontWeight.W700)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = wakeDraft,
-                    onValueChange = { wakeDraft = it },
-                    placeholder = { Text("hello ml") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = palette.accent, unfocusedBorderColor = palette.borderBottom, focusedTextColor = palette.text, unfocusedTextColor = palette.text),
-                    modifier = Modifier.weight(1f),
+            // ---- AUDIO & PLAYBACK ----
+            SettingsGroup(header = "Audio & Playback") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IosIconBadge(Color(0xFFFF375F), Color(0xFFBF2654), icon = Icons.Rounded.GraphicEq)
+                        Spacer(Modifier.width(14.dp))
+                        Text("Studio Car Audio EQ", fontFamily = SFProDisplay, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.W600)
+                    }
+                    Spacer(Modifier.height(9.dp))
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("BASS_BOOST" to "Deep Bass", "VOCAL" to "Vocal Clear", "LOUDNESS" to "Loudness", "ACOUSTIC" to "Warm Highway", "LATE_NIGHT" to "Night Soft", "FLAT" to "Studio Flat").forEach { (key, label) ->
+                            Box(modifier = glassModifier(palette, radius = 999, active = eqPreset == key).clickable { onChangeEqPreset(key) }.padding(horizontal = 13.dp, vertical = 7.dp)) {
+                                Text(label, fontFamily = SFProDisplay, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.W600)
+                            }
+                        }
+                    }
+                }
+                RowDivider()
+                SettingsRow(
+                    title = "Auto-Resume Last Song",
+                    subtitle = "Continues your last song automatically when car starts.",
+                    iconContent = { IosIconBadge(Color(0xFF30D158), Color(0xFF248A3D), icon = Icons.Rounded.Restore) },
+                    onClick = { onToggleAutoResumeLast(!autoResumeLastSong) },
+                    trailing = { IosSwitch(checked = autoResumeLastSong, onCheckedChange = onToggleAutoResumeLast) },
                 )
-                Button(onClick = { onSaveWakePhrase(wakeDraft); Toast.makeText(context, "Saved!", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White), modifier = Modifier.height(48.dp)) {
-                    Text("Save", fontFamily = SFProDisplay, fontWeight = FontWeight.W700)
-                }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onTestInlineMic, colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White)) {
-                    Text("Test Mic", fontFamily = SFProDisplay, fontWeight = FontWeight.W700)
-                }
-                OutlinedButton(onClick = onTestSystemMic) {
-                    Text("Google Voice Dialog", fontFamily = SFProDisplay, color = Color.White)
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(voiceStatus.statusText, fontFamily = SFProDisplay, color = if (voiceStatus.onDeviceOfflineAvailable) palette.green else palette.amber, fontSize = 11.sp)
-        }
 
-        // Studio Car EQ
-        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
-            Text("Studio Car Audio EQ", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.5.sp, fontWeight = FontWeight.W700)
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("BASS_BOOST" to "Deep Bass", "VOCAL" to "Vocal Clear", "LOUDNESS" to "Loudness", "ACOUSTIC" to "Warm Highway", "LATE_NIGHT" to "Night Soft", "FLAT" to "Studio Flat").forEach { (key, label) ->
-                    Box(modifier = glassModifier(palette, radius = 999, active = eqPreset == key).clickable { onChangeEqPreset(key) }.padding(horizontal = 13.dp, vertical = 7.dp)) {
-                        Text(label, fontFamily = SFProDisplay, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.W600)
+            // ---- GOOGLE MAPS & DISPLAY ----
+            SettingsGroup(
+                header = "Google Maps & Display",
+                footer = "Keep Bottom Bar Clearance matched to myTVS's fixed bottom bar so controls never clip.",
+            ) {
+                SettingsRow(
+                    title = "Floating Bubble Over Maps",
+                    subtitle = if (hasOverlayPermission) "Enabled — draggable ML pill floats over Google Maps." else "Tap Allow once to display floating controls over Maps.",
+                    iconContent = { IosIconBadge(if (hasOverlayPermission) Color(0xFF30D158) else Color(0xFFFF9F0A), if (hasOverlayPermission) Color(0xFF0F9D58) else Color(0xFFD97706), icon = Icons.Rounded.Layers) },
+                    onClick = if (!hasOverlayPermission) onRequestOverlayPermission else { -> onToggleMapsOverlay(!mapsOverlayEnabled) },
+                    trailing = {
+                        if (!hasOverlayPermission) {
+                            Button(
+                                onClick = onRequestOverlayPermission,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            ) { Text("Allow", fontFamily = SFProDisplay, fontWeight = FontWeight.W700, fontSize = 12.sp) }
+                        } else {
+                            IosSwitch(checked = mapsOverlayEnabled, onCheckedChange = onToggleMapsOverlay)
+                        }
+                    },
+                )
+                RowDivider()
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IosIconBadge(Color(0xFFFFB340), Color(0xFFFF7A00), icon = Icons.Rounded.BrightnessMedium)
+                        Spacer(Modifier.width(14.dp))
+                        Text("Screen Safe Margins & Dimmer", fontFamily = SFProDisplay, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.W600)
                     }
-                }
-            }
-        }
-
-        // Theme Picker
-        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
-            Text("Dashboard Glass Theme", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.5.sp, fontWeight = FontWeight.W700)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("obsidian_glass" to "Obsidian Glass", "crimson_royal" to "Crimson Royal", "midnight_gold" to "Midnight Gold").forEach { (key, label) ->
-                    Box(modifier = glassModifier(palette, radius = 999, active = themeStyle == key).clickable { onChangeThemeStyle(key) }.padding(horizontal = 13.dp, vertical = 7.dp)) {
-                        Text(label, fontFamily = SFProDisplay, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.W600)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Bottom Bar Clearance", fontFamily = SFProDisplay, color = Color(0xFFD0D0DA), fontSize = 12.5.sp)
+                        Text("${bottomBarClearanceDp}dp", fontFamily = SFProDisplay, color = palette.accent, fontWeight = FontWeight.W700, fontSize = 12.5.sp)
                     }
+                    Slider(value = bottomBarClearanceDp.toFloat(), onValueChange = { onChangeBottomBarClearance(it.toInt()) }, valueRange = 0f..96f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Left Bezel Safe Space", fontFamily = SFProDisplay, color = Color(0xFFD0D0DA), fontSize = 12.5.sp)
+                        Text("${leftStripPadDp}dp", fontFamily = SFProDisplay, color = palette.accent, fontWeight = FontWeight.W700, fontSize = 12.5.sp)
+                    }
+                    Slider(value = leftStripPadDp.toFloat(), onValueChange = { onChangeLeftStripPad(it.toInt()) }, valueRange = 0f..48f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Night Driving Dimmer", fontFamily = SFProDisplay, color = Color(0xFFD0D0DA), fontSize = 12.5.sp)
+                        Text("${(nightDimmer * 100).roundToInt()}%", fontFamily = SFProDisplay, color = palette.accent, fontWeight = FontWeight.W700, fontSize = 12.5.sp)
+                    }
+                    Slider(value = nightDimmer, onValueChange = onChangeNightDimmer, valueRange = 0f..0.45f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent))
                 }
             }
-        }
 
-        // myTVS AP-92 Screen Safe Margin Sliders!
-        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Bottom Bar Clearance (myTVS Power/Home Bar)", fontFamily = SFProDisplay, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.W600)
-                Text("${bottomBarClearanceDp}dp", fontFamily = SFProDisplay, color = palette.accent, fontWeight = FontWeight.W700)
+            // ---- LANGUAGE & OFFLINE ----
+            SettingsGroup(header = "Language & Offline") {
+                SettingsRow(
+                    title = "Allow Telugu Only on Request",
+                    subtitle = "Strictly Tamil songs & lyrics by default. Zero Hindi or English.",
+                    iconContent = { IosIconBadge(Color(0xFF40C8E0), Color(0xFF007AFF), icon = Icons.Rounded.Language) },
+                    onClick = { onToggleAllowTelugu(!allowTelugu) },
+                    trailing = { IosSwitch(checked = allowTelugu, onCheckedChange = onToggleAllowTelugu) },
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "Auto-Open Saved When Offline",
+                    subtitle = "Jumps directly to Saved offline songs with zero internet.",
+                    iconContent = { IosIconBadge(Color(0xFF32ADE6), Color(0xFF0071E3), icon = Icons.Rounded.DownloadDone) },
+                    onClick = { onToggleAutoOffline(!autoOffline) },
+                    trailing = { IosSwitch(checked = autoOffline, onCheckedChange = onToggleAutoOffline) },
+                )
             }
-            Slider(value = bottomBarClearanceDp.toFloat(), onValueChange = { onChangeBottomBarClearance(it.toInt()) }, valueRange = 0f..96f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Left Bezel Safe Space", fontFamily = SFProDisplay, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.W600)
-                Text("${leftStripPadDp}dp", fontFamily = SFProDisplay, color = palette.accent, fontWeight = FontWeight.W700)
-            }
-            Slider(value = leftStripPadDp.toFloat(), onValueChange = { onChangeLeftStripPad(it.toInt()) }, valueRange = 0f..48f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Night Driving Dimmer", fontFamily = SFProDisplay, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.W600)
-                Text("${(nightDimmer * 100).roundToInt()}%", fontFamily = SFProDisplay, color = palette.accent, fontWeight = FontWeight.W700)
-            }
-            Slider(value = nightDimmer, onValueChange = onChangeNightDimmer, valueRange = 0f..0.45f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = palette.accent))
-        }
 
-        // Floating Control Over Google Maps!
-        Column(modifier = glassModifier(palette, radius = 20).fillMaxWidth().padding(13.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Layers, null, tint = if (hasOverlayPermission) palette.green else palette.amber, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text("Floating Bubble Over Google Maps", fontFamily = SFProDisplay, color = palette.text, fontSize = 14.5.sp, fontWeight = FontWeight.W700)
-                        Text(
-                            if (hasOverlayPermission) "Ready — draggable ML pill appears over Maps!"
-                            else "Tap button below once to allow floating pill over Maps.",
-                            fontFamily = SFProDisplay,
-                            color = if (hasOverlayPermission) palette.green else palette.amber,
-                            fontSize = 11.sp,
+            // ---- OPTIONAL VOICE ----
+            SettingsGroup(
+                header = "Voice Control (Optional)",
+                footer = "Manual top-right Siri Orb works instantly with zero background beeps. ${voiceStatus.statusText}",
+            ) {
+                SettingsRow(
+                    title = "Hands-Free Wake Word",
+                    subtitle = "OFF by default for quiet driving.",
+                    iconContent = { IosIconBadge(Color(0xFFFF453A), Color(0xFFC62828), icon = Icons.Rounded.RecordVoiceOver) },
+                    onClick = { onToggleAlwaysListen(!alwaysListen) },
+                    trailing = { IosSwitch(checked = alwaysListen, onCheckedChange = onToggleAlwaysListen) },
+                )
+                RowDivider()
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = wakeDraft,
+                            onValueChange = { wakeDraft = it },
+                            placeholder = { Text("hello ml") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = palette.accent,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                            ),
+                            modifier = Modifier.weight(1f),
                         )
+                        Button(
+                            onClick = { onSaveWakePhrase(wakeDraft); Toast.makeText(context, "Saved!", Toast.LENGTH_SHORT).show() },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
+                            modifier = Modifier.height(48.dp),
+                        ) { Text("Save", fontFamily = SFProDisplay, fontWeight = FontWeight.W700) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onTestInlineMic, colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White)) {
+                            Text("Test Mic", fontFamily = SFProDisplay, fontWeight = FontWeight.W700)
+                        }
+                        OutlinedButton(onClick = onTestSystemMic) {
+                            Text("Google Voice Dialog", fontFamily = SFProDisplay, color = Color.White)
+                        }
                     }
                 }
-                if (!hasOverlayPermission) {
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = onRequestOverlayPermission,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
-                        shape = CircleShape,
-                    ) { Text("Allow", fontFamily = SFProDisplay, fontWeight = FontWeight.W700) }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth().clickable { onToggleMapsOverlay(!mapsOverlayEnabled) }, verticalAlignment = Alignment.CenterVertically) {
-                Text("Show floating ML Car bubble when leaving app", fontFamily = SFProDisplay, color = palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Switch(checked = mapsOverlayEnabled, onCheckedChange = onToggleMapsOverlay, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent))
+                RowDivider()
+                SettingsRow(
+                    title = "Wake with Bare \"Hello\"",
+                    subtitle = "Used only when Hands-Free is ON.",
+                    iconContent = { IosIconBadge(Color(0xFF98989D), Color(0xFF545458), icon = Icons.Rounded.Mic) },
+                    onClick = { onToggleAllowBareHello(!allowBareHello) },
+                    trailing = { IosSwitch(checked = allowBareHello, onCheckedChange = onToggleAllowBareHello) },
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "Duck Music While Listening",
+                    subtitle = "Lowers volume gently during voice commands.",
+                    iconContent = { IosIconBadge(Color(0xFF64D2FF), Color(0xFF0A84FF), icon = Icons.Rounded.Visibility) },
+                    onClick = { onToggleDuckForVoice(!duckForVoice) },
+                    trailing = { IosSwitch(checked = duckForVoice, onCheckedChange = onToggleDuckForVoice) },
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "Voice Reply Confirmation",
+                    subtitle = "Brief spoken confirmation (OFF by default).",
+                    iconContent = { IosIconBadge(Color(0xFFBF5AF2), Color(0xFF8944AB), icon = Icons.Rounded.RecordVoiceOver) },
+                    onClick = { onToggleTtsReply(!ttsReply) },
+                    trailing = { IosSwitch(checked = ttsReply, onCheckedChange = onToggleTtsReply) },
+                )
             }
         }
-
-        CarSettingToggle(palette, "Auto-Resume Last Song on Launch", "Automatically continues your last song when car starts.", autoResumeLastSong, onToggleAutoResumeLast)
-        CarSettingToggle(palette, "Allow Telugu Only on Request", "Default strictly Tamil. Zero Hindi / English ever.", allowTelugu, onToggleAllowTelugu)
-        CarSettingToggle(palette, "Auto-Open Saved When Offline", "Opens Saved songs immediately without internet.", autoOffline, onToggleAutoOffline)
-        CarSettingToggle(palette, "Hands-Free Wake Word (Optional)", "OFF by default (Manual top-right Mic ONLY, zero beeps!).", alwaysListen, onToggleAlwaysListen)
-        CarSettingToggle(palette, "Wake with bare \"Hello\"", "Used only if Hands-Free Wake Word is turned ON.", allowBareHello, onToggleAllowBareHello)
-        CarSettingToggle(palette, "Duck Music While Listening", "Lowers music gently during voice commands.", duckForVoice, onToggleDuckForVoice)
-        CarSettingToggle(palette, "Voice Reply Confirmation", "Brief spoken reply after commands (OFF by default).", ttsReply, onToggleTtsReply)
-        Spacer(Modifier.height(12.dp))
-    }
-}
-
-@Composable
-private fun CarSettingToggle(palette: CarPalette, title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(modifier = glassModifier(palette, radius = 16).fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(horizontal = 13.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontFamily = SFProDisplay, color = palette.text, fontSize = 13.5.sp, fontWeight = FontWeight.W700)
-            Text(subtitle, fontFamily = SFProDisplay, color = palette.muted, fontSize = 11.sp)
-        }
-        Spacer(Modifier.width(8.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent))
     }
 }
 
