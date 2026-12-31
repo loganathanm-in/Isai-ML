@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />
@@ -135,10 +136,15 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Background hands-free "Hello ML" voice listener -->
+        <!-- Background hands-free "Hello ML" voice listener (opt-in, OFF by default) -->
         <service
             android:name=".car.HelloMLVoiceService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Draggable floating Liquid-Glass mini-controller bubble over Google Maps -->
+        <service
+            android:name=".car.CarMapsOverlayService"
+            android:exported="false" />
     </application>
 </manifest>

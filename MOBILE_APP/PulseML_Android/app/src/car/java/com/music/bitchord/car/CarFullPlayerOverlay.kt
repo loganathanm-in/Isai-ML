@@ -43,10 +43,9 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,11 +76,11 @@ import coil3.compose.AsyncImage
 import com.music.bitchord.R
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.lyrics.LyricsRepository
-import com.music.bitchord.data.model.Song
 import com.music.bitchord.download.DownloadState
 import com.music.bitchord.playback.PlayerState
 import com.music.bitchord.ui.theme.SFProDisplay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 enum class FullPlayerRightMode {
@@ -91,13 +90,15 @@ enum class FullPlayerRightMode {
 }
 
 /**
- * Full-Screen Landscape Liquid-Glass Now Playing (matches the Magale mobile landscape layout!).
- *
- * - Opened by pinching-out (2-finger zoom) on artwork thumbnail OR tapping Expand.
- * - Left 48%: Sharp full-bleed artwork smoothly feathered into dominant artwork color wash.
- * - Right 52%: Controls / Glowing Word-Synced Tamil Lyrics / Continue Playing Queue.
- * - Dismiss via Swipe Down from center, Pinch-In, or Collapse button.
- * - Zero Modifier.blur() -> silky 60fps on myTVS AP-92 (4GB RAM)!
+ * Full-Screen Landscape Liquid-Glass Now Playing v4 — matches Lokesh's phone IsaiML.apk
+ * ("Magale" / "Uyirey") layout cleanly:
+ *  - ZERO hard vertical split line! Edge-to-edge album artwork feathered smoothly into
+ *    the song's dominant Palette color wash!
+ *  - ZERO overlapping icons on the album artwork!
+ *  - Video button appears ONLY when a real HD video exists online (cached via CarVideoAvailabilityCache).
+ *  - Swipe left/right anywhere -> Next / Previous song!
+ *  - Swipe down / Pinch-out / BIG Close button -> Back to Home!
+ *  - Tap Volume % pill -> sleek floating Liquid-Glass volume slider popup (auto-hides!).
  */
 @Composable
 fun CarFullPlayerOverlay(
@@ -135,16 +136,47 @@ fun CarFullPlayerOverlay(
         var lyricsSource by remember(song.videoId) { mutableStateOf<String?>(null) }
         var lyricsLoading by remember(song.videoId) { mutableStateOf(false) }
 
+        var hasRealVideo by remember(song.videoId, isOnline) {
+            mutableStateOf(
+                isOnline && CarVideoAvailabilityCache.cached(song.videoId) != null,
+            )
+        }
+        LaunchedEffect(song.videoId, isOnline) {
+            if (!isOnline || song.videoId.startsWith("local:") || song.videoId.startsWith("content://")) {
+                hasRealVideo = false
+                return@LaunchedEffect
+            }
+            if (CarVideoAvailabilityCache.cached(song.videoId) != null) {
+                hasRealVideo = true
+                return@LaunchedEffect
+            }
+            if (CarVideoAvailabilityCache.isKnownUnavailable(song.videoId)) {
+                hasRealVideo = false
+                return@LaunchedEffect
+            }
+            hasRealVideo = CarVideoAvailabilityCache.checkAndCache(song.videoId) != null
+        }
+
         var scrubbing by remember { mutableStateOf(false) }
         var scrubValue by remember { mutableFloatStateOf(0f) }
         var vertDrag by remember { mutableFloatStateOf(0f) }
         var horizDrag by remember { mutableFloatStateOf(0f) }
+        var showVolSlider by remember { mutableStateOf(false) }
+        var lastVolTouchMs by remember { mutableStateOf(0L) }
+
+        LaunchedEffect(showVolSlider, lastVolTouchMs) {
+            if (showVolSlider) {
+                delay(3_200L)
+                if (System.currentTimeMillis() - lastVolTouchMs >= 3_000L) {
+                    showVolSlider = false
+                }
+            }
+        }
 
         val posMs = playerState.position.positionMs
         val durMs = playerState.durationMs.coerceAtLeast(1L)
         val sliderPos = if (scrubbing) scrubValue else (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
 
-        // Fetch real synced Tamil lyrics from LyricsRepository when Lyrics mode is opened!
         LaunchedEffect(song.videoId, rightMode) {
             if (rightMode != FullPlayerRightMode.LYRICS || lyricsLines.isNotEmpty() || !isOnline) return@LaunchedEffect
             lyricsLoading = true
@@ -166,182 +198,198 @@ fun CarFullPlayerOverlay(
             lyricsLoading = false
         }
 
-        val warmDark = Color(
-            red = (dominantColor.red * 0.42f).coerceIn(0.06f, 0.36f),
-            green = (dominantColor.green * 0.38f).coerceIn(0.04f, 0.28f),
-            blue = (dominantColor.blue * 0.38f).coerceIn(0.05f, 0.28f),
+        val warmBase = Color(
+            red = (dominantColor.red * 0.56f).coerceIn(0.08f, 0.44f),
+            green = (dominantColor.green * 0.50f).coerceIn(0.05f, 0.36f),
+            blue = (dominantColor.blue * 0.48f).coerceIn(0.06f, 0.34f),
             alpha = 1f,
         )
-        val warmMid = Color(
-            red = (dominantColor.red * 0.62f).coerceIn(0.10f, 0.50f),
-            green = (dominantColor.green * 0.54f).coerceIn(0.07f, 0.40f),
-            blue = (dominantColor.blue * 0.50f).coerceIn(0.08f, 0.36f),
+        val warmDeep = Color(
+            red = (dominantColor.red * 0.34f).coerceIn(0.05f, 0.28f),
+            green = (dominantColor.green * 0.30f).coerceIn(0.04f, 0.24f),
+            blue = (dominantColor.blue * 0.30f).coerceIn(0.04f, 0.24f),
             alpha = 1f,
         )
 
+        // Full-bleed edge-to-edge backdrop (NO split box border!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.horizontalGradient(listOf(warmDark, warmMid, warmDark)))
+                .background(Brush.horizontalGradient(listOf(warmBase, warmDeep)))
                 .pointerInput(Unit) {
                     detectTransformGestures { _, _, zoom, _ ->
                         if (zoom < 0.86f) onDismiss()
                     }
+                }
+                .pointerInput(song.videoId) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (horizDrag < -105f) onNext()
+                            else if (horizDrag > 105f) onPrevious()
+                            horizDrag = 0f
+                        },
+                        onDragCancel = { horizDrag = 0f },
+                        onHorizontalDrag = { _, d -> horizDrag += d },
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (vertDrag > 125f) onDismiss()
+                            vertDrag = 0f
+                        },
+                        onDragCancel = { vertDrag = 0f },
+                        onVerticalDrag = { _, d -> vertDrag += d },
+                    )
                 },
         ) {
+            // 1. Edge-to-edge background artwork across left ~68% seamlessly feathered to 0% alpha!
+            if (song.thumbnailUrl != null) {
+                AsyncImage(
+                    model = song.thumbnailUrl,
+                    contentDescription = song.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth(0.68f)
+                        .fillMaxHeight()
+                        .align(Alignment.CenterStart),
+                )
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.60f)
+                        .fillMaxHeight()
+                        .align(Alignment.CenterStart),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.isaiml_note_mark),
+                        contentDescription = null,
+                        modifier = Modifier.size(160.dp),
+                    )
+                }
+            }
+
+            // Ultra-smooth wide horizontal feather gradient (ZERO hard vertical seam — matches Magale!)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.00f to Color.Black.copy(alpha = 0.08f),
+                            0.30f to Color.Transparent,
+                            0.48f to warmBase.copy(alpha = 0.42f),
+                            0.62f to warmBase.copy(alpha = 0.88f),
+                            0.74f to warmDeep.copy(alpha = 0.96f),
+                            1.00f to warmDeep,
+                        ),
+                    ),
+            )
+            // Soft top/bottom atmospheric vignette
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to Color.Black.copy(alpha = 0.24f),
+                            0.20f to Color.Transparent,
+                            0.82f to Color.Transparent,
+                            1.00f to Color.Black.copy(alpha = 0.36f),
+                        ),
+                    ),
+            )
+
+            // 2. Right-side clean Liquid-Glass Control / Lyrics / Queue deck (ZERO clutter on artwork!)
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(bottom = bottomBarClearanceDp.dp),
             ) {
-                // ---- LEFT HALF: Full-Bleed Artwork feathered into warm gradient wash ----
-                Box(
-                    modifier = Modifier
-                        .weight(0.95f)
-                        .fillMaxHeight()
-                        .pointerInput(Unit) {
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    if (horizDrag < -95f) onNext()
-                                    else if (horizDrag > 95f) onPrevious()
-                                    horizDrag = 0f
-                                },
-                                onDragCancel = { horizDrag = 0f },
-                                onHorizontalDrag = { _, d -> horizDrag += d },
-                            )
-                        }
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    if (vertDrag > 120f) onDismiss()
-                                    vertDrag = 0f
-                                },
-                                onDragCancel = { vertDrag = 0f },
-                                onVerticalDrag = { _, d -> vertDrag += d },
-                            )
-                        },
-                ) {
-                    if (song.thumbnailUrl != null) {
-                        AsyncImage(
-                            model = song.thumbnailUrl,
-                            contentDescription = song.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Box(Modifier.fillMaxSize().background(warmDark), contentAlignment = Alignment.Center) {
-                            Image(
-                                painter = painterResource(R.drawable.isaiml_note_mark),
-                                contentDescription = null,
-                                modifier = Modifier.size(140.dp),
-                            )
-                        }
-                    }
+                Spacer(Modifier.weight(0.92f))
 
-                    // Seamless horizontal feather into right half (exact Magale aesthetic!)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.58f to Color.Transparent,
-                                    1.0f to warmMid,
-                                ),
-                            ),
-                    )
-                    // Subtle bottom scrim for Liquid-Glass pill row
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(110.dp)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.52f)))),
-                    )
-
-                    // Top-left Collapse pill (just like YouTube pull-down!)
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(16.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.42f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, "Back", tint = Color.White, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Back", fontFamily = SFProDisplay, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.W600)
-                    }
-
-                    // Bottom Frosted Action Dock: Video / Lyrics / Queue / Voice Mic
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        GlassCircleButton(active = false, onClick = onOpenVideo, enabled = isOnline) {
-                            Icon(Icons.Rounded.OndemandVideo, "HD Video", tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
-                        GlassCircleButton(
-                            active = rightMode == FullPlayerRightMode.LYRICS,
-                            onClick = {
-                                rightMode = if (rightMode == FullPlayerRightMode.LYRICS) FullPlayerRightMode.CONTROLS
-                                else FullPlayerRightMode.LYRICS
-                            },
-                        ) {
-                            Icon(Icons.Rounded.Lyrics, "Lyrics", tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
-                        GlassCircleButton(
-                            active = rightMode == FullPlayerRightMode.QUEUE,
-                            onClick = {
-                                rightMode = if (rightMode == FullPlayerRightMode.QUEUE) FullPlayerRightMode.CONTROLS
-                                else FullPlayerRightMode.QUEUE
-                            },
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Up Next", tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFF375F))
-                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                                .clickable(onClick = onMicTap),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.Mic, "Voice Mic", tint = Color.White, modifier = Modifier.size(24.dp))
-                        }
-                    }
-                }
-
-                // ---- RIGHT HALF: Controls / Synced Lyrics / Continue Playing Queue ----
                 Column(
                     modifier = Modifier
-                        .weight(1.05f)
+                        .weight(1.12f)
                         .fillMaxHeight()
-                        .padding(horizontal = 28.dp, vertical = 22.dp),
+                        .padding(start = 10.dp, end = 22.dp, top = 16.dp, bottom = 14.dp),
                 ) {
-                    // Top grab handle (tap or pull down to collapse!)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(46.dp)
-                            .height(5.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.42f))
-                            .clickable(onClick = onDismiss),
-                    )
-                    Spacer(Modifier.height(14.dp))
+                    // Clean Top Action Bar: Conditional Video + BIG Mic + BIG Back/Close
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ModeGlassPill(
+                                active = rightMode == FullPlayerRightMode.CONTROLS,
+                                icon = Icons.Rounded.Tune,
+                                label = "Player",
+                                onClick = { rightMode = FullPlayerRightMode.CONTROLS },
+                            )
+                            ModeGlassPill(
+                                active = rightMode == FullPlayerRightMode.LYRICS,
+                                icon = Icons.Rounded.Lyrics,
+                                label = "Lyrics",
+                                onClick = { rightMode = FullPlayerRightMode.LYRICS },
+                            )
+                            ModeGlassPill(
+                                active = rightMode == FullPlayerRightMode.QUEUE,
+                                icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                label = "Queue",
+                                onClick = { rightMode = FullPlayerRightMode.QUEUE },
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            // ONLY visible when a real HD video stream exists online!
+                            if (hasRealVideo && isOnline) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.22f))
+                                        .border(0.9.dp, Color.White.copy(alpha = 0.36f), CircleShape)
+                                        .clickable(onClick = onOpenVideo)
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.OndemandVideo, "Video", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Video", fontFamily = SFProDisplay, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.W800)
+                                }
+                            }
+                            // BIG Manual Voice Mic button
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(Color(0xFFFF375F), Color(0xFFD91440))))
+                                    .border(1.dp, Color.White.copy(alpha = 0.38f), CircleShape)
+                                    .clickable(onClick = onMicTap),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Mic, "Voice Mic", tint = Color.White, modifier = Modifier.size(23.dp))
+                            }
+                            // BIG Clear Collapse button (replaces tiny handle!)
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .border(0.9.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                                    .clickable(onClick = onDismiss),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, "Close", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
 
                     AnimatedContent(
                         targetState = rightMode,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "fullPlayerRight",
+                        label = "fullRightV4",
                         modifier = Modifier.weight(1f),
                     ) { mode ->
                         when (mode) {
@@ -353,9 +401,9 @@ fun CarFullPlayerOverlay(
                                     Text(
                                         text = "Playing from ML Royal Home",
                                         fontFamily = SFProDisplay,
-                                        color = Color.White.copy(alpha = 0.65f),
+                                        color = Color.White.copy(alpha = 0.68f),
                                         fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.W500,
+                                        fontWeight = FontWeight.W600,
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Row(
@@ -367,35 +415,42 @@ fun CarFullPlayerOverlay(
                                                 text = song.title,
                                                 fontFamily = SFProDisplay,
                                                 color = Color.White,
-                                                fontSize = 26.sp,
+                                                fontSize = 27.sp,
                                                 fontWeight = FontWeight.W800,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
+                                                lineHeight = 32.sp,
                                             )
+                                            Spacer(Modifier.height(2.dp))
                                             Text(
                                                 text = song.artist,
                                                 fontFamily = SFProDisplay,
-                                                color = Color.White.copy(alpha = 0.78f),
-                                                fontSize = 15.sp,
+                                                color = Color.White.copy(alpha = 0.80f),
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.W500,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                         Spacer(Modifier.width(12.dp))
-                                        GlassCircleButton(
-                                            active = isSaved,
-                                            onClick = onDownloadCurrent,
-                                            enabled = !isSaved && dlState !is DownloadState.Running,
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSaved) Color(0xFF34C759).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.16f))
+                                                .border(0.9.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                                .clickable(enabled = !isSaved && dlState !is DownloadState.Running, onClick = onDownloadCurrent),
+                                            contentAlignment = Alignment.Center,
                                         ) {
                                             when {
-                                                isSaved -> Icon(Icons.Rounded.CheckCircle, "Saved", tint = Color(0xFF34C759))
+                                                isSaved -> Icon(Icons.Rounded.CheckCircle, "Saved", tint = Color(0xFF34C759), modifier = Modifier.size(23.dp))
                                                 dlState is DownloadState.Running -> CircularProgressIndicator(
                                                     progress = { dlState.fraction.coerceIn(0.05f, 1f) },
                                                     color = Color.White,
                                                     strokeWidth = 2.4.dp,
-                                                    modifier = Modifier.size(20.dp),
+                                                    modifier = Modifier.size(21.dp),
                                                 )
-                                                else -> Icon(Icons.Rounded.Download, "Save Offline", tint = Color.White)
+                                                else -> Icon(Icons.Rounded.Download, "Save", tint = Color.White, modifier = Modifier.size(22.dp))
                                             }
                                         }
                                     }
@@ -411,15 +466,15 @@ fun CarFullPlayerOverlay(
                                         colors = SliderDefaults.colors(
                                             thumbColor = Color.White,
                                             activeTrackColor = Color.White,
-                                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.26f),
                                         ),
                                     )
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(formatFullMs(if (scrubbing) (scrubValue * durMs).toLong() else posMs), fontFamily = SFProDisplay, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
-                                        Text(formatFullMs(playerState.durationMs), fontFamily = SFProDisplay, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                                        Text(formatFullMs(if (scrubbing) (scrubValue * durMs).toLong() else posMs), fontFamily = SFProDisplay, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.W600)
+                                        Text(formatFullMs(playerState.durationMs), fontFamily = SFProDisplay, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.W600)
                                     }
 
-                                    Spacer(Modifier.height(16.dp))
+                                    Spacer(Modifier.height(14.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -428,12 +483,20 @@ fun CarFullPlayerOverlay(
                                         IconButton(onClick = onPrevious, modifier = Modifier.size(68.dp)) {
                                             Icon(Icons.Rounded.SkipPrevious, "Prev", tint = Color.White, modifier = Modifier.size(48.dp))
                                         }
-                                        IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(84.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(76.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.22f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
+                                                .clickable(onClick = onTogglePlayPause),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
                                             Icon(
                                                 if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                 "Play/Pause",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(66.dp),
+                                                modifier = Modifier.size(48.dp),
                                             )
                                         }
                                         IconButton(onClick = onNext, modifier = Modifier.size(68.dp)) {
@@ -441,33 +504,59 @@ fun CarFullPlayerOverlay(
                                         }
                                     }
 
-                                    Spacer(Modifier.height(18.dp))
+                                    Spacer(Modifier.height(16.dp))
+                                    // Clean Tap-to-Show Volume Pill (keeps screen spacious & classy!)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
                                     ) {
-                                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(10.dp))
-                                        Slider(
-                                            value = volumePercent / 100f,
-                                            onValueChange = { onVolumeChange((it * 100f).toInt()) },
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = Color.White,
-                                                activeTrackColor = Color.White,
-                                                inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                                            ),
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            text = "$volumePercent%",
-                                            fontFamily = SFProDisplay,
-                                            color = Color.White.copy(alpha = 0.85f),
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.W700,
-                                            modifier = Modifier.width(38.dp),
-                                            textAlign = TextAlign.End,
-                                        )
+                                        if (showVolSlider) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.14f))
+                                                    .border(0.9.dp, Color.White.copy(alpha = 0.26f), CircleShape)
+                                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Slider(
+                                                    value = volumePercent / 100f,
+                                                    onValueChange = {
+                                                        lastVolTouchMs = System.currentTimeMillis()
+                                                        onVolumeChange((it * 100f).toInt())
+                                                    },
+                                                    colors = SliderDefaults.colors(
+                                                        thumbColor = Color.White,
+                                                        activeTrackColor = Color.White,
+                                                        inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                                                    ),
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("$volumePercent%", fontFamily = SFProDisplay, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.W800, modifier = Modifier.width(38.dp), textAlign = TextAlign.End)
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.14f))
+                                                    .border(0.8.dp, Color.White.copy(alpha = 0.26f), CircleShape)
+                                                    .clickable {
+                                                        showVolSlider = true
+                                                        lastVolTouchMs = System.currentTimeMillis()
+                                                    }
+                                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", tint = Color.White, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Volume · $volumePercent%", fontFamily = SFProDisplay, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.W700)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -475,7 +564,7 @@ fun CarFullPlayerOverlay(
                             FullPlayerRightMode.LYRICS -> {
                                 val listState = rememberLazyListState()
                                 val activeIdx = remember(lyricsLines, posMs) {
-                                    lyricsLines.indexOfLast { it.timeMs <= posMs + 200L }.coerceAtLeast(0)
+                                    lyricsLines.indexOfLast { it.timeMs <= posMs + 160L }.coerceAtLeast(0)
                                 }
                                 LaunchedEffect(activeIdx, lyricsLines.size) {
                                     if (lyricsLines.isNotEmpty() && activeIdx in lyricsLines.indices) {
@@ -493,9 +582,9 @@ fun CarFullPlayerOverlay(
                                                 text = if (isOnline) "Lyrics not available for this track"
                                                 else "Connect internet to view synced Tamil lyrics",
                                                 fontFamily = SFProDisplay,
-                                                color = Color.White.copy(alpha = 0.65f),
+                                                color = Color.White.copy(alpha = 0.68f),
                                                 fontSize = 17.sp,
-                                                fontWeight = FontWeight.W600,
+                                                fontWeight = FontWeight.W700,
                                                 textAlign = TextAlign.Center,
                                             )
                                         }
@@ -504,16 +593,16 @@ fun CarFullPlayerOverlay(
                                                 state = listState,
                                                 modifier = Modifier.weight(1f),
                                                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                                                contentPadding = PaddingValues(vertical = 26.dp),
+                                                contentPadding = PaddingValues(vertical = 22.dp),
                                             ) {
-                                                itemsIndexed(lyricsLines) { idx, line ->
+                                                itemsIndexed(lyricsLines, key = { i, l -> "${l.timeMs}_$i" }) { idx, line ->
                                                     val isNow = idx == activeIdx
                                                     Text(
                                                         text = line.text,
                                                         fontFamily = SFProDisplay,
                                                         color = if (isNow) Color.White else Color.White.copy(alpha = 0.34f),
-                                                        fontSize = if (isNow) 25.sp else 20.sp,
-                                                        fontWeight = if (isNow) FontWeight.W800 else FontWeight.W600,
+                                                        fontSize = if (isNow) 25.sp else 19.sp,
+                                                        fontWeight = FontWeight.W800,
                                                         lineHeight = 32.sp,
                                                         modifier = Modifier.clickable { onSeekTo(line.timeMs) },
                                                     )
@@ -523,9 +612,9 @@ fun CarFullPlayerOverlay(
                                                 Text(
                                                     text = "Lyrics by $src",
                                                     fontFamily = SFProDisplay,
-                                                    color = Color.White.copy(alpha = 0.50f),
-                                                    fontSize = 11.5.sp,
-                                                    modifier = Modifier.padding(top = 6.dp),
+                                                    color = Color.White.copy(alpha = 0.48f),
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(top = 4.dp),
                                                 )
                                             }
                                         }
@@ -539,30 +628,30 @@ fun CarFullPlayerOverlay(
                                         text = "Continue Playing",
                                         fontFamily = SFProDisplay,
                                         color = Color.White,
-                                        fontSize = 18.sp,
+                                        fontSize = 19.sp,
                                         fontWeight = FontWeight.W800,
                                     )
                                     Text(
                                         text = "${playerState.queue.size} songs in Tamil AutoPlay queue",
                                         fontFamily = SFProDisplay,
-                                        color = Color.White.copy(alpha = 0.62f),
+                                        color = Color.White.copy(alpha = 0.65f),
                                         fontSize = 12.sp,
                                     )
                                     Spacer(Modifier.height(10.dp))
                                     LazyColumn(
                                         modifier = Modifier.fillMaxSize(),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        contentPadding = PaddingValues(bottom = 16.dp),
+                                        contentPadding = PaddingValues(bottom = 14.dp),
                                     ) {
-                                        itemsIndexed(playerState.queue) { idx, qSong ->
+                                        itemsIndexed(playerState.queue, key = { i, q -> "${q.videoId}_$i" }) { idx, qSong ->
                                             val isCur = idx == playerState.queueIndex
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(if (isCur) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(if (isCur) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f))
                                                     .clickable { onPlayQueueIndex(idx) }
-                                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 AsyncImage(
@@ -585,7 +674,7 @@ fun CarFullPlayerOverlay(
                                                     Text(
                                                         text = qSong.artist,
                                                         fontFamily = SFProDisplay,
-                                                        color = Color.White.copy(alpha = 0.65f),
+                                                        color = Color.White.copy(alpha = 0.68f),
                                                         fontSize = 12.sp,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
@@ -605,21 +694,31 @@ fun CarFullPlayerOverlay(
 }
 
 @Composable
-private fun GlassCircleButton(
+private fun ModeGlassPill(
     active: Boolean,
-    enabled: Boolean = true,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
     onClick: () -> Unit,
-    content: @Composable () -> Unit,
 ) {
-    Box(
+    Row(
         modifier = Modifier
-            .size(48.dp)
             .clip(CircleShape)
-            .background(if (active) Color.White.copy(alpha = 0.30f) else Color.Black.copy(alpha = 0.36f))
-            .border(0.9.dp, Color.White.copy(alpha = if (active) 0.55f else 0.22f), CircleShape)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { content() }
+            .background(if (active) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.10f))
+            .border(0.9.dp, Color.White.copy(alpha = if (active) 0.55f else 0.20f), CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            fontFamily = SFProDisplay,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = if (active) FontWeight.W800 else FontWeight.W600,
+        )
+    }
 }
 
 private fun formatFullMs(ms: Long): String {

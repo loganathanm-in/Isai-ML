@@ -78,6 +78,42 @@ object CarTamilCatalog {
         CarShelfSpec("vid_dev", "Tamil Devotional Videos", "Murugan · Amman · Perumal", "murugan amman tamil devotional video songs"),
     )
 
+    /** Endless rotating strictly-Tamil Video shelves (scroll 100+ times smoothly!). */
+    val ENDLESS_VIDEO_POOL: List<CarShelfSpec> = listOf(
+        CarShelfSpec("ev_arr", "A.R. Rahman Classic Videos", "Timeless HD Visuals", "ar rahman tamil hit video songs hd"),
+        CarShelfSpec("ev_harris", "Harris Jayaraj HD Videos", "2000s Highway Gold", "harris jayaraj tamil melody video songs hd"),
+        CarShelfSpec("ev_yuvan", "Yuvan Soul Video Hits", "Unforgettable Scenes", "yuvan shankar raja tamil video songs hd"),
+        CarShelfSpec("ev_deva", "Deva 90s Video Songs", "Retro Beats & Folk", "deva 90s tamil video songs hd"),
+        CarShelfSpec("ev_vidyasagar", "Vidyasagar Melody Videos", "Feel-Good Classics", "vidyasagar tamil melody video songs hd"),
+        CarShelfSpec("ev_spb", "SPB Golden Video Hits", "Evergreen Maestro", "spb tamil classic video songs hd"),
+        CarShelfSpec("ev_rajini", "Rajinikanth Retro Videos", "80s & 90s Superstar", "rajinikanth 80s 90s tamil video songs hd"),
+        CarShelfSpec("ev_kamal", "Kamal Haasan HD Videos", "Art & Cinema Gold", "kamal haasan 80s 90s tamil video songs hd"),
+        CarShelfSpec("ev_vijay", "Vijay Classic Videos", "90s & 2000s Melodies", "vijay 90s 2000s tamil melody video songs"),
+        CarShelfSpec("ev_ajith", "Ajith Evergreen Videos", "Smooth Classics", "ajith tamil melody video songs hd"),
+        CarShelfSpec("ev_suriya", "Suriya & Vikram Videos", "2000s Visual Favorites", "suriya vikram tamil video songs hd"),
+        CarShelfSpec("ev_murugan", "Murugan Devotional Videos", "Temple Classics HD", "lord murugan tamil devotional video songs"),
+        CarShelfSpec("ev_amman", "Amman & Mariamman Videos", "Sacred Melodies", "amman mariamman tamil devotional video songs"),
+        CarShelfSpec("ev_maniratnam", "Mani Ratnam Visual Magic", "Roja · Bombay · Alaipayuthey", "mani ratnam tamil classic video songs hd"),
+        CarShelfSpec("ev_rain", "Rainy Tamil Video Melodies", "Smooth Drive Visuals", "tamil rain melody video songs hd"),
+        CarShelfSpec("ev_duets", "80s & 90s Duet Videos", "Janaki · Chithra · SPB", "80s 90s tamil duet melody video songs hd"),
+    )
+
+    /** Endless rotating Tamil Devotional shelves (strictly devotional, zero clutter!). */
+    val ENDLESS_DEVOTIONAL_POOL: List<CarShelfSpec> = listOf(
+        CarShelfSpec("ed_kandha", "Kandha Sashti Kavacham", "Sacred Protection", "kandha sashti kavacham murugan tamil devotional"),
+        CarShelfSpec("ed_thiruppugazh", "Thiruppugazh Hits", "Arunagirinathar Hymns", "thiruppugazh tamil murugan devotional songs"),
+        CarShelfSpec("ed_suprabhatam", "Morning Suprabhatam", "Peaceful Dawn Chants", "venkateswara suprabhatam tamil devotional songs"),
+        CarShelfSpec("ed_tms", "T.M. Soundararajan Bhakti", "Golden Murugan Classics", "tm soundararajan tamil devotional murugan songs"),
+        CarShelfSpec("ed_eswari", "L.R. Eswari Amman Gold", "Classic Mariamman Hits", "lr eswari amman tamil devotional songs"),
+        CarShelfSpec("ed_veeramani", "Veeramani Ayyappan", "Sabarimala Favorites", "veeramani dasan ayyappan tamil devotional songs"),
+        CarShelfSpec("ed_vinayagar_m", "Pillaiyar Morning Blessings", "Vinayagar Classics", "pillaiyar vinayagar tamil devotional classic songs"),
+        CarShelfSpec("ed_abirami", "Abirami Anthathi", "Divine Shakti Chants", "abirami anthathi tamil devotional songs"),
+        CarShelfSpec("ed_thiruvasagam", "Thiruvasagam Classics", "Shiva Devotional", "thiruvasagam shiva tamil devotional songs"),
+        CarShelfSpec("ed_perumal_g", "Govinda & Tirupati Hits", "Perumal Classics", "tirupati perumal tamil devotional songs"),
+        CarShelfSpec("ed_vel", "Vel Maaral & Kavadi", "Vibrant Murugan Chants", "vel maaral kavadi sindhu murugan tamil songs"),
+        CarShelfSpec("ed_meena", "Meenakshi & Karpagam", "Temple Morning Melodies", "madurai meenakshi karpagam amman tamil songs"),
+    )
+
     /** Endless rotating strictly-Tamil shelves so Home can scroll 100+ times seamlessly! */
     val ENDLESS_HOME_POOL: List<CarShelfSpec> = listOf(
         CarShelfSpec("end_raaja_duets", "Ilaiyaraaja Night Duets", "Warm 80s Melodies", "ilaiyaraaja tamil night duet melody songs"),

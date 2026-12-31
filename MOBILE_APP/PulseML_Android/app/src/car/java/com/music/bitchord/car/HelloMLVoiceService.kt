@@ -226,8 +226,8 @@ class HelloMLVoiceService : Service() {
             }
         }
 
-        // Always start ready when user launches voice service
-        pausedByUser = false
+        // Always start ready ONLY if user explicitly opted into always-on wake word (default OFF in v4!)
+        pausedByUser = !CarPreferences.alwaysListen.value
         val srAvailable = SpeechRecognizer.isRecognitionAvailable(this)
         val onDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
@@ -241,7 +241,7 @@ class HelloMLVoiceService : Service() {
                 pausedByUser = pausedByUser,
                 speechAvailable = srAvailable,
                 onDeviceOfflineAvailable = onDevice,
-                statusText = if (srAvailable) wakeHint() else "Voice service unavailable — install Google Speech",
+                statusText = if (pausedByUser) "Tap Mic to speak" else if (srAvailable) wakeHint() else "Voice unavailable",
             )
         }
         if (!pausedByUser && srAvailable) {
@@ -775,7 +775,7 @@ class HelloMLVoiceService : Service() {
     }
 
     private fun playChime(tone: Int) {
-        runCatching { toneGen?.startTone(tone, 95) }
+        // v4: Silent! Zero annoying "tidin-tidin" beeps while driving.
     }
 
     private fun speakShort(text: String) {
